@@ -272,6 +272,15 @@ if [ ! -f "$OPENVPN_BIN" ]; then
     exit 1
 fi
 
+# down-root plugin is built by `make` as part of src/plugins/down-root.
+# Tunnelblick expects the file named `openvpn-down-root.so` (without the
+# `-plugin-` infix that libtool produces).
+DOWN_ROOT_PLUGIN="${BUILD_DIR}/openvpn-${OPENVPN_VERSION}/src/plugins/down-root/.libs/openvpn-plugin-down-root.so"
+if [ ! -f "$DOWN_ROOT_PLUGIN" ]; then
+    echo "ERROR: down-root plugin not found at ${DOWN_ROOT_PLUGIN}"
+    exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # Verify, strip, sign, output
 # ---------------------------------------------------------------------------
@@ -294,17 +303,21 @@ fi
 echo "  Dynamic dependencies (all should be /usr/lib/*):"
 otool -L "$OPENVPN_BIN" | tail -n +2
 
-log "Stripping binary"
+log "Stripping binary and plugin"
 strip "$OPENVPN_BIN"
-ls -lh "$OPENVPN_BIN"
+strip -x "$DOWN_ROOT_PLUGIN"
+ls -lh "$OPENVPN_BIN" "$DOWN_ROOT_PLUGIN"
 
 log "Codesigning (hardened runtime)"
 echo "  Signing with: ${CODESIGN_IDENTITY}"
 codesign -s "${CODESIGN_IDENTITY}" --options runtime --timestamp --force "$OPENVPN_BIN"
+codesign -s "${CODESIGN_IDENTITY}" --options runtime --timestamp --force "$DOWN_ROOT_PLUGIN"
 
 log "Copying to output"
 cp "$OPENVPN_BIN" "${OUTPUT_DIR}/openvpn"
+cp "$DOWN_ROOT_PLUGIN" "${OUTPUT_DIR}/openvpn-down-root.so"
 echo "  Binary: ${OUTPUT_DIR}/openvpn"
+echo "  Plugin: ${OUTPUT_DIR}/openvpn-down-root.so"
 
 # ---------------------------------------------------------------------------
 # Build installer .pkg
@@ -317,7 +330,9 @@ PKG_ROOT="${TOPDIR}/pkg-root"
 rm -rf "$PKG_ROOT"
 mkdir -p "${PKG_ROOT}/${TB_OPENVPN_DIR}"
 cp "${OUTPUT_DIR}/openvpn" "${PKG_ROOT}/${TB_OPENVPN_DIR}/openvpn"
+cp "${OUTPUT_DIR}/openvpn-down-root.so" "${PKG_ROOT}/${TB_OPENVPN_DIR}/openvpn-down-root.so"
 chmod 0755 "${PKG_ROOT}/${TB_OPENVPN_DIR}/openvpn"
+chmod 0755 "${PKG_ROOT}/${TB_OPENVPN_DIR}/openvpn-down-root.so"
 chmod 0755 "${PKG_ROOT}/${TB_OPENVPN_DIR}"
 
 PKG_UNSIGNED="${OUTPUT_DIR}/openvpn-${OPENVPN_VERSION}-openssl-${OPENSSL_VERSION}.unsigned.pkg"
@@ -342,9 +357,16 @@ otool -L "${OUTPUT_DIR}/openvpn"
 codesign -dvvv "${OUTPUT_DIR}/openvpn" 2>&1 || true
 "${OUTPUT_DIR}/openvpn" --version || true
 
+log "Final plugin info"
+file "${OUTPUT_DIR}/openvpn-down-root.so"
+otool -L "${OUTPUT_DIR}/openvpn-down-root.so"
+codesign -dvvv "${OUTPUT_DIR}/openvpn-down-root.so" 2>&1 || true
+
 log "Done."
 echo "  Binary:  ${OUTPUT_DIR}/openvpn"
+echo "  Plugin:  ${OUTPUT_DIR}/openvpn-down-root.so"
 echo "  Package: ${PKG_SIGNED}"
 echo ""
 echo "  Install with: sudo installer -pkg \"${PKG_SIGNED}\" -target /"
 echo "  Installs to:  /Library/Application Support/Tunnelblick/Openvpn/${TB_OPENVPN_DIR}/openvpn"
+echo "  Plugin path:  /Library/Application Support/Tunnelblick/Openvpn/${TB_OPENVPN_DIR}/openvpn-down-root.so"
