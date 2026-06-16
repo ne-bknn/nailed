@@ -62,7 +62,7 @@ cat > "$BUILD_DIR/distribution.xml" << EOF
     <title>nailed</title>
     <organization>com.ne-bknn.nailed</organization>
     <domains enable_localSystem="true"/>
-    <options customize="never" require-scripts="true" rootVolumeOnly="true"/>
+    <options customize="never" require-scripts="true" rootVolumeOnly="true" hostArchitectures="arm64"/>
     
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
