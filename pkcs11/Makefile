@@ -2,8 +2,9 @@
 # Makefile for nailed PKCS#11 library
 
 CC ?= clang
-CFLAGS = -Wall -Wextra -fPIC -O2 -std=c11
-LDFLAGS = -dynamiclib
+# arm64-only: this project targets Apple Silicon Macs exclusively.
+CFLAGS = -Wall -Wextra -fPIC -O2 -std=c11 -arch arm64
+LDFLAGS = -dynamiclib -arch arm64
 
 # Debug build (DEBUG=1 logs to stderr, DEBUG_FILE=1 logs to /tmp/nailed.log)
 ifdef DEBUG_FILE
@@ -41,7 +42,7 @@ boringssl: $(BORINGSSL_LIBS)
 $(BORINGSSL_LIBS):
 	@echo "Building BoringSSL..."
 	mkdir -p $(BORINGSSL_BUILD)
-	cd $(BORINGSSL_BUILD) && cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF .. && make -j$$(sysctl -n hw.ncpu) crypto
+	cd $(BORINGSSL_BUILD) && cmake -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DCMAKE_OSX_ARCHITECTURES=arm64 .. && make -j$$(sysctl -n hw.ncpu) crypto
 	@echo "BoringSSL built successfully"
 
 $(DYLIB): $(OBJS) $(BORINGSSL_LIBS)
