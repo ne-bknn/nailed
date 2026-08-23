@@ -47,6 +47,12 @@ single identity, SRK re-derived (zero setup), DER signatures, store at
 - **CLI (`cmd/nailed`)**, static `CGO_ENABLED=0`: `status`,
   `generate-identity [-pin | -pin-prompt] [-force]`, `generate-csr <CN> [-o]`,
   `import-certificate`, `export-certificate`, `delete-identity`, `version`.
+- **Self-service enrollment (`nailed enroll -ra <URL>`)** via the shared
+  `../enroll` module: fetches the RA portal config, runs OIDC auth-code+PKCE
+  in the browser (loopback redirect), exchanges the ID token for a single-use
+  EAB, then ACME (`x/crypto/acme`) with a `hardware-module` order — the CSR is
+  signed by the TPM key, the issued cert lands in the store. Attestation in
+  the challenge is pending Phase 2 (the RA currently stubs it).
 - **PKCS#11 module (`bridge/` + `pkcs11/backend_linux.c` + `Makefile`)**:
   in-process Go-archive backend, builds `libnailed_pkcs11.so` (deps: libc +
   libcrypto only).

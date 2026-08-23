@@ -29,6 +29,8 @@ func main() {
 		err = cmdGenerateCSR(args)
 	case "import-certificate":
 		err = cmdImportCertificate(args)
+	case "enroll":
+		err = cmdEnroll(args)
 	case "export-certificate":
 		err = cmdExportCertificate(args)
 	case "delete-identity":
@@ -61,6 +63,7 @@ Commands:
   generate-identity               Generate a new TPM key pair
   generate-csr <CN> [-o FILE]     Generate a Certificate Signing Request
   import-certificate <FILE>       Import a signed certificate (PEM or DER)
+  enroll -ra <URL> [-tier T]      SSO login and certificate enrollment via the RA
   export-certificate [-o FILE]    Export the certificate in PEM format
   delete-identity [--force]       Delete the identity (irreversible)
   version                         Print version
