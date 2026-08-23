@@ -14,8 +14,12 @@ client against containerized OpenBao + Postgres + a fake IdP. **The
 device-attest-01 challenge is a stub** (`service.StubChallengeValidator`,
 accepted unverified — lab only). Decided: `openbao/api/v2`, hand-rolled
 migrations, pgx, `go-oidc/v3`, hand-rolled ACME server on `go-jose/v4`.
-Next: Phase 1 agent side (OIDC + ACME client in nailed), then Phase 2
-attestation (replaces the stub; attestation-verify lib nod pending).
+Agent side: the shared `../enroll` module (hand-rolled PKCE login, EAB
+exchange, ACME on `x/crypto/acme`) is wired into the Linux agent as
+`nailed enroll -ra <URL>`; the RA serves `/portal/config` so agents bootstrap
+from one URL. Windows/macOS enrollment and live-stack verification of the CLI
+flow are pending. Next: Phase 2 attestation (replaces the stub server-side and
+the empty challenge POST client-side; attestation-verify lib nod pending).
 
 Development: `go test ./...` — integration tests need a container runtime
 (rootless podman with its API socket works out of the box; docker via
