@@ -93,7 +93,11 @@ func run() error {
 		// PHASE 1: attestation is stubbed — every device-attest-01 challenge
 		// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
 		slog.Warn("STUB challenge validator active: device attestation is NOT verified")
-		a := app.New(app.Config{ExternalURL: cfg.ExternalURL}, app.Deps{
+		a := app.New(app.Config{
+			ExternalURL:  cfg.ExternalURL,
+			OIDCIssuer:   cfg.OIDC.Issuer,
+			OIDCClientID: cfg.OIDC.ClientID,
+		}, app.Deps{
 			Pool:      pool,
 			CA:        openbao.New(bao, cfg.OpenBao.Mount),
 			Verifier:  verifier,

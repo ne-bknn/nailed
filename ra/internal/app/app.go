@@ -19,9 +19,12 @@ import (
 type Config struct {
 	// ExternalURL is the public base URL, no trailing slash.
 	ExternalURL string
-	EABTTL      time.Duration
-	NonceTTL    time.Duration
-	OrderTTL    time.Duration
+	// OIDCIssuer/OIDCClientID are advertised to agents at /portal/config.
+	OIDCIssuer   string
+	OIDCClientID string
+	EABTTL       time.Duration
+	NonceTTL     time.Duration
+	OrderTTL     time.Duration
 }
 
 // Deps are the outbound adapters the app runs on.
@@ -91,9 +94,11 @@ func New(cfg Config, deps Deps) *App {
 		ExternalURL: cfg.ExternalURL,
 	}).Register(mux)
 	(&portalapi.Handler{
-		Verifier:    deps.Verifier,
-		Binding:     binding,
-		ExternalURL: cfg.ExternalURL,
+		Verifier:     deps.Verifier,
+		Binding:      binding,
+		ExternalURL:  cfg.ExternalURL,
+		OIDCIssuer:   cfg.OIDCIssuer,
+		OIDCClientID: cfg.OIDCClientID,
 	}).Register(mux)
 
 	return &App{mux: mux}

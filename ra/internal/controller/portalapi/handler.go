@@ -20,11 +20,26 @@ type Handler struct {
 	Verifier    port.IdentityVerifier
 	Binding     *service.AccountBinding
 	ExternalURL string
+	// OIDCIssuer/OIDCClientID are served at /portal/config so agents can
+	// bootstrap the login flow from the RA URL alone.
+	OIDCIssuer   string
+	OIDCClientID string
 }
 
 // Register mounts the portal routes.
 func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("GET /portal/config", h.config)
 	mux.HandleFunc("POST /portal/eab", h.mintEAB)
+}
+
+// config tells agents where to log in. Public by design — it carries only
+// what any relying-party client of the IdP already knows.
+func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"issuer":    h.OIDCIssuer,
+		"client_id": h.OIDCClientID,
+	})
 }
 
 // mintEAB exchanges a Bearer ID token for an EAB credential (PLAN.md §8

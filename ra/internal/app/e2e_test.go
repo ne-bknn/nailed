@@ -88,12 +88,30 @@ func TestEnrollmentE2E(t *testing.T) {
 		handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	handler = app.New(app.Config{ExternalURL: srv.URL}, app.Deps{
+	handler = app.New(app.Config{
+		ExternalURL:  srv.URL,
+		OIDCIssuer:   idp.issuer(),
+		OIDCClientID: clientID,
+	}, app.Deps{
 		Pool:      pool,
 		CA:        gw,
 		Verifier:  verifier,
 		Validator: service.StubChallengeValidator{},
 	}).Handler()
+
+	// Agents bootstrap from /portal/config.
+	cfgResp, err := http.Get(srv.URL + "/portal/config")
+	if err != nil {
+		t.Fatalf("portal config: %v", err)
+	}
+	var portalCfg map[string]string
+	if err := json.NewDecoder(cfgResp.Body).Decode(&portalCfg); err != nil {
+		t.Fatalf("portal config decode: %v", err)
+	}
+	cfgResp.Body.Close()
+	if portalCfg["issuer"] != idp.issuer() || portalCfg["client_id"] != clientID {
+		t.Fatalf("portal config = %v, want issuer %s client %s", portalCfg, idp.issuer(), clientID)
+	}
 
 	// Portal: ID token → EAB.
 	idToken := idp.mint(t, "alice", clientID)
