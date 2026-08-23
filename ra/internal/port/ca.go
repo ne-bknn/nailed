@@ -36,6 +36,10 @@ type IssuedCert struct {
 type CAGateway interface {
 	// Sign submits a CSR under the given role and returns the issued cert.
 	Sign(ctx context.Context, req SignRequest) (IssuedCert, error)
+	// Certificate returns an issued certificate (PEM) by serial. The CA is the
+	// source of truth for cert bytes (PLAN.md §6); the ACME certificate
+	// endpoint serves through this.
+	Certificate(ctx context.Context, serial string) ([]byte, error)
 	// CAChain returns the CA certificate chain, PEM-concatenated.
 	CAChain(ctx context.Context) ([]byte, error)
 	// Revoke revokes by serial and reports the CA-recorded revocation time.

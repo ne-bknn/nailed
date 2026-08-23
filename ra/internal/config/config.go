@@ -14,9 +14,20 @@ import (
 type Config struct {
 	// HTTPAddr is the listen address for the HTTP server (RA_HTTP_ADDR).
 	HTTPAddr string
+	// ExternalURL is the public base URL clients reach the RA at
+	// (RA_EXTERNAL_URL, no trailing slash). Every ACME JWS "url" header is
+	// validated against it.
+	ExternalURL string
 	// PostgresDSN enables Postgres when set (RA_POSTGRES_DSN).
 	PostgresDSN string
 	OpenBao     OpenBao
+	OIDC        OIDC
+}
+
+// OIDC is the relying-party configuration for ID-token verification.
+type OIDC struct {
+	Issuer   string // RA_OIDC_ISSUER; empty disables the portal API
+	ClientID string // RA_OIDC_CLIENT_ID
 }
 
 // OpenBao is the CA connection (PLAN.md §7 auth: AppRole; a static token is
@@ -36,7 +47,12 @@ type OpenBao struct {
 func FromEnv() (Config, error) {
 	cfg := Config{
 		HTTPAddr:    envOr("RA_HTTP_ADDR", ":8080"),
+		ExternalURL: envOr("RA_EXTERNAL_URL", "http://localhost:8080"),
 		PostgresDSN: os.Getenv("RA_POSTGRES_DSN"),
+		OIDC: OIDC{
+			Issuer:   os.Getenv("RA_OIDC_ISSUER"),
+			ClientID: os.Getenv("RA_OIDC_CLIENT_ID"),
+		},
 		OpenBao: OpenBao{
 			Addr:     os.Getenv("RA_OPENBAO_ADDR"),
 			Mount:    envOr("RA_OPENBAO_MOUNT", "pki_int"),

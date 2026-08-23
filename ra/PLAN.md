@@ -4,11 +4,18 @@ Status: Phase 0 in progress. This document is the full plan for the enrollment
 system that issues certificates to keys held in hardware by the **nailed**
 clients (macOS Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**).
 
-Done so far: domain entities (`internal/domain`), OpenBao CAGateway with a
-testcontainers integration test (`internal/adapter/openbao`), Postgres schema +
-embedded migration runner (`migrations/`, `internal/adapter/postgres`), service
-skeleton (`cmd/ra`: env config, migrate-on-boot, `/healthz`). Decided:
-`openbao/api/v2` client, hand-rolled migrations, pgx. Next: Phase 1 ACME core.
+Done so far: Phase 0 complete (domain entities, OpenBao CAGateway, Postgres
+schema + embedded migrations, `cmd/ra` skeleton with `/healthz`). **Phase 1
+RA-side complete**: repos, services (EAB mint/bind, policy, enrollment, ACME
+lifecycle), hand-rolled RFC 8555 endpoints on go-jose/v4 with per-tier
+directories and EAB, portal `/portal/eab` (ID token → EAB), go-oidc verifier.
+The e2e test drives the full tier-1 flow with `x/crypto/acme` as a conformance
+client against containerized OpenBao + Postgres + a fake IdP. **The
+device-attest-01 challenge is a stub** (`service.StubChallengeValidator`,
+accepted unverified — lab only). Decided: `openbao/api/v2`, hand-rolled
+migrations, pgx, `go-oidc/v3`, hand-rolled ACME server on `go-jose/v4`.
+Next: Phase 1 agent side (OIDC + ACME client in nailed), then Phase 2
+attestation (replaces the stub; attestation-verify lib nod pending).
 
 Development: `go test ./...` — integration tests need a container runtime
 (rootless podman with its API socket works out of the box; docker via

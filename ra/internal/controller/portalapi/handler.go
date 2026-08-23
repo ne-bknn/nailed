@@ -1,0 +1,83 @@
+// Package portalapi is the self-service portal API (PLAN.md §4): after OIDC,
+// a client exchanges its ID token for a single-use EAB credential and the
+// matching ACME directory URL. "My certificates" and self-revoke land in
+// Phase 3.
+package portalapi
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/ne-bknn/nailed/ra/internal/domain"
+	"github.com/ne-bknn/nailed/ra/internal/port"
+	"github.com/ne-bknn/nailed/ra/internal/service"
+)
+
+type Handler struct {
+	Verifier    port.IdentityVerifier
+	Binding     *service.AccountBinding
+	ExternalURL string
+}
+
+// Register mounts the portal routes.
+func (h *Handler) Register(mux *http.ServeMux) {
+	mux.HandleFunc("POST /portal/eab", h.mintEAB)
+}
+
+// mintEAB exchanges a Bearer ID token for an EAB credential (PLAN.md §8
+// step 2). The HMAC key crosses the wire exactly once, here.
+func (h *Handler) mintEAB(w http.ResponseWriter, r *http.Request) {
+	rawToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || rawToken == "" {
+		httpError(w, http.StatusUnauthorized, "missing bearer token")
+		return
+	}
+	identity, err := h.Verifier.Verify(r.Context(), rawToken)
+	if err != nil {
+		slog.InfoContext(r.Context(), "portal: id token rejected", "err", err)
+		httpError(w, http.StatusUnauthorized, "invalid id token")
+		return
+	}
+
+	var payload struct {
+		Tier string `json:"tier"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&payload); err != nil {
+		httpError(w, http.StatusBadRequest, "cannot parse request")
+		return
+	}
+	tier := domain.Tier(payload.Tier)
+	if !tier.Valid() {
+		httpError(w, http.StatusBadRequest, "unknown tier")
+		return
+	}
+	// Tier 2 additionally requires a proofed device; gating lands in Phase 4.
+	if tier == domain.Tier2 {
+		httpError(w, http.StatusForbidden, "tier2 enrollment is not open yet")
+		return
+	}
+
+	cred, err := h.Binding.MintEAB(r.Context(), identity, tier)
+	if err != nil {
+		slog.ErrorContext(r.Context(), "portal: mint eab", "err", err)
+		httpError(w, http.StatusInternalServerError, "cannot mint credential")
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"key_id":    cred.KeyID,
+		"hmac_key":  base64.RawURLEncoding.EncodeToString(cred.HMACKey),
+		"directory": h.ExternalURL + "/acme/" + string(tier) + "/directory",
+	})
+}
+
+func httpError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}

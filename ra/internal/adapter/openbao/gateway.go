@@ -92,6 +92,19 @@ func (g *Gateway) Sign(ctx context.Context, req port.SignRequest) (port.IssuedCe
 	}, nil
 }
 
+// Certificate implements port.CAGateway.
+func (g *Gateway) Certificate(ctx context.Context, serial string) ([]byte, error) {
+	secret, err := g.client.Logical().ReadWithContext(ctx, g.mount+"/cert/"+serial)
+	if err != nil {
+		return nil, fmt.Errorf("openbao: read cert %s: %w", serial, err)
+	}
+	cert, err := stringField(secret, "certificate")
+	if err != nil {
+		return nil, fmt.Errorf("openbao: cert response: %w", err)
+	}
+	return []byte(cert), nil
+}
+
 // CAChain implements port.CAGateway.
 func (g *Gateway) CAChain(ctx context.Context) ([]byte, error) {
 	secret, err := g.client.Logical().ReadWithContext(ctx, g.mount+"/cert/ca_chain")

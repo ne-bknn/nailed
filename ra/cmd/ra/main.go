@@ -18,9 +18,12 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	api "github.com/openbao/openbao/api/v2"
 
+	"github.com/ne-bknn/nailed/ra/internal/adapter/oidc"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
+	"github.com/ne-bknn/nailed/ra/internal/app"
 	"github.com/ne-bknn/nailed/ra/internal/config"
+	"github.com/ne-bknn/nailed/ra/internal/service"
 	"github.com/ne-bknn/nailed/ra/migrations"
 )
 
@@ -69,13 +72,37 @@ func run() error {
 		} else if err := openbao.LoginAppRole(ctx, bao, cfg.OpenBao.RoleID, cfg.OpenBao.SecretID); err != nil {
 			return err
 		}
-		// EnrollmentService will consume openbao.New(bao, cfg.OpenBao.Mount)
-		// once it exists (PLAN.md §10 Phase 1).
 		slog.Info("openbao connected", "addr", cfg.OpenBao.Addr, "mount", cfg.OpenBao.Mount)
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(pool, bao))
+
+	// The ACME + portal surface needs every backend; run health-only when one
+	// is missing so partial deployments stay inspectable.
+	switch {
+	case pool == nil || bao == nil:
+		slog.Warn("acme api disabled: needs postgres and openbao")
+	case cfg.OIDC.Issuer == "":
+		slog.Warn("acme api disabled: RA_OIDC_ISSUER empty")
+	default:
+		verifier, err := oidc.New(ctx, cfg.OIDC.Issuer, cfg.OIDC.ClientID)
+		if err != nil {
+			return err
+		}
+		// PHASE 1: attestation is stubbed — every device-attest-01 challenge
+		// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
+		slog.Warn("STUB challenge validator active: device attestation is NOT verified")
+		a := app.New(app.Config{ExternalURL: cfg.ExternalURL}, app.Deps{
+			Pool:      pool,
+			CA:        openbao.New(bao, cfg.OpenBao.Mount),
+			Verifier:  verifier,
+			Validator: service.StubChallengeValidator{},
+		})
+		mux.Handle("/acme/", a.Handler())
+		mux.Handle("/portal/", a.Handler())
+		slog.Info("acme api enabled", "external_url", cfg.ExternalURL)
+	}
 
 	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)

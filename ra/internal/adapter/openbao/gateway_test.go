@@ -15,8 +15,6 @@ import (
 	"time"
 
 	api "github.com/openbao/openbao/api/v2"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
 	"github.com/ne-bknn/nailed/ra/internal/port"
@@ -24,14 +22,11 @@ import (
 )
 
 // The integration test provisions a dev-mode OpenBao the way PLAN.md §7
-// prescribes for production — root → issuing intermediate, per-tier roles with
-// policy OIDs, CRL config, audit device, least-privilege AppRole — and then
-// exercises the full Gateway lifecycle through the AppRole-scoped token.
+// prescribes for production (via testutil.SetupPKI) plus a least-privilege
+// AppRole, and exercises the full Gateway lifecycle through the AppRole token.
 
 const (
-	mountRoot = "pki"
-	mountInt  = "pki_int"
-	rootToken = "test-root-token"
+	mountInt = "pki_int"
 
 	// Placeholder policy OIDs; the real assignments are open (PLAN.md §11).
 	tier1OID = "1.3.6.1.4.1.64266.1.1"
@@ -39,13 +34,12 @@ const (
 )
 
 // raPolicy is the least-privilege policy the RA runs under (PLAN.md §7):
-// sign on the tier roles, revoke, read chain + CRL — nothing else.
+// sign on the tier roles, revoke, read certs/chain/CRL — nothing else.
 const raPolicy = `
 path "pki_int/sign/tier1"    { capabilities = ["update"] }
 path "pki_int/sign/tier2"    { capabilities = ["update"] }
 path "pki_int/revoke"        { capabilities = ["update"] }
-path "pki_int/cert/ca_chain" { capabilities = ["read"] }
-path "pki_int/cert/crl"      { capabilities = ["read"] }
+path "pki_int/cert/*"        { capabilities = ["read"] }
 path "pki_int/crl"           { capabilities = ["read"] }
 `
 
@@ -61,12 +55,12 @@ func TestGatewayLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	addr := startOpenBao(t, ctx)
-	root := newClient(t, addr, rootToken)
-	rootCertPEM := setupPKI(t, ctx, root)
+	addr := testutil.StartOpenBao(t, ctx)
+	root := testutil.NewBaoClient(t, addr, testutil.RootToken)
+	rootCertPEM := testutil.SetupPKI(t, ctx, root, map[string]string{"tier1": tier1OID, "tier2": tier2OID})
 	roleID, secretID := setupAppRole(t, ctx, root)
 
-	ra := newClient(t, addr, "")
+	ra := testutil.NewBaoClient(t, addr, "")
 	if err := openbao.LoginAppRole(ctx, ra, roleID, secretID); err != nil {
 		t.Fatalf("LoginAppRole: %v", err)
 	}
@@ -122,6 +116,14 @@ func TestGatewayLifecycle(t *testing.T) {
 		t.Errorf("chain verification: %v", err)
 	}
 
+	fetched, err := gw.Certificate(ctx, issued.Serial)
+	if err != nil {
+		t.Fatalf("Certificate: %v", err)
+	}
+	if !parseCert(t, fetched).Equal(leaf) {
+		t.Error("fetched cert != issued cert")
+	}
+
 	chain, err := gw.CAChain(ctx)
 	if err != nil {
 		t.Fatalf("CAChain: %v", err)
@@ -170,118 +172,6 @@ func TestGatewayLifecycle(t *testing.T) {
 	})
 }
 
-func startOpenBao(t *testing.T, ctx context.Context) string {
-	t.Helper()
-	image := os.Getenv("NAILED_TEST_OPENBAO_IMAGE")
-	if image == "" {
-		image = "docker.io/openbao/openbao:2.6.2"
-	}
-	ctr, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        image,
-			ExposedPorts: []string{"8200/tcp"},
-			Env: map[string]string{
-				"BAO_DEV_ROOT_TOKEN_ID":  rootToken,
-				"BAO_DEV_LISTEN_ADDRESS": "0.0.0.0:8200",
-			},
-			Cmd:        []string{"server", "-dev"},
-			WaitingFor: wait.ForHTTP("/v1/sys/health").WithPort("8200/tcp").WithStartupTimeout(60 * time.Second),
-		},
-		Started: true,
-	})
-	testcontainers.CleanupContainer(t, ctr)
-	if err != nil {
-		t.Fatalf("start openbao container: %v", err)
-	}
-	endpoint, err := ctr.PortEndpoint(ctx, "8200/tcp", "http")
-	if err != nil {
-		t.Fatalf("container endpoint: %v", err)
-	}
-	return endpoint
-}
-
-func newClient(t *testing.T, addr, token string) *api.Client {
-	t.Helper()
-	cfg := api.DefaultConfig()
-	cfg.Address = addr
-	c, err := api.NewClient(cfg)
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
-	c.SetToken(token)
-	return c
-}
-
-// setupPKI provisions the hierarchy per PLAN.md §7 and returns the root CA
-// certificate PEM.
-func setupPKI(t *testing.T, ctx context.Context, c *api.Client) []byte {
-	t.Helper()
-
-	if err := c.Sys().MountWithContext(ctx, mountRoot, &api.MountInput{
-		Type: "pki", Config: api.MountConfigInput{MaxLeaseTTL: "87600h"},
-	}); err != nil {
-		t.Fatalf("mount %s: %v", mountRoot, err)
-	}
-	if err := c.Sys().MountWithContext(ctx, mountInt, &api.MountInput{
-		Type: "pki", Config: api.MountConfigInput{MaxLeaseTTL: "43800h"},
-	}); err != nil {
-		t.Fatalf("mount %s: %v", mountInt, err)
-	}
-
-	rootResp := write(t, ctx, c, mountRoot+"/root/generate/internal", map[string]interface{}{
-		"common_name": "nailed Test Root CA",
-		"key_type":    "ec",
-		"key_bits":    256,
-		"ttl":         "87600h",
-	})
-	rootPEM := rootResp.Data["certificate"].(string)
-
-	csrResp := write(t, ctx, c, mountInt+"/intermediate/generate/internal", map[string]interface{}{
-		"common_name": "nailed Test Issuing CA",
-		"key_type":    "ec",
-		"key_bits":    256,
-	})
-	intResp := write(t, ctx, c, mountRoot+"/root/sign-intermediate", map[string]interface{}{
-		"csr": csrResp.Data["csr"].(string),
-		"ttl": "43800h",
-	})
-	// Set the full chain so cert/ca_chain serves intermediate + root.
-	write(t, ctx, c, mountInt+"/intermediate/set-signed", map[string]interface{}{
-		"certificate": intResp.Data["certificate"].(string) + "\n" + rootPEM,
-	})
-
-	for role, oid := range map[string]string{"tier1": tier1OID, "tier2": tier2OID} {
-		write(t, ctx, c, mountInt+"/roles/"+role, map[string]interface{}{
-			"allow_any_name":      true,
-			"enforce_hostnames":   false,
-			"key_type":            "any",
-			"ttl":                 "24h",
-			"max_ttl":             "72h",
-			"key_usage":           []string{"DigitalSignature"},
-			"ext_key_usage":       []string{"ClientAuth"},
-			"use_csr_common_name": false,
-			"use_csr_sans":        false,
-			"policy_identifiers":  []string{oid},
-			"server_flag":         false,
-			"client_flag":         true,
-		})
-	}
-
-	write(t, ctx, c, mountInt+"/config/crl", map[string]interface{}{
-		"expiry": "24h", "ocsp_disable": true,
-	})
-	write(t, ctx, c, mountInt+"/config/urls", map[string]interface{}{
-		"crl_distribution_points": []string{"http://crl.nailed.test/crl.der"},
-		"issuing_certificates":    []string{"http://ra.nailed.test/ca"},
-	})
-
-	// The issuance audit device (PLAN.md §7) is not provisioned here: since
-	// OpenBao 2.6 audit devices are declarative server config, i.e. a
-	// deployment concern, and cannot be enabled via the API.
-
-	return []byte(rootPEM)
-}
-
 // setupAppRole enables AppRole auth, binds the least-privilege policy, and
 // returns the role_id/secret_id pair for a real login.
 func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, string) {
@@ -293,7 +183,7 @@ func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, str
 	if err := c.Sys().PutPolicyWithContext(ctx, "nailed-ra", raPolicy); err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
-	write(t, ctx, c, "auth/approle/role/nailed-ra", map[string]interface{}{
+	testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra", map[string]interface{}{
 		"token_policies": "nailed-ra",
 		"token_ttl":      "1h",
 		"token_max_ttl":  "4h",
@@ -303,17 +193,8 @@ func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, str
 	if err != nil {
 		t.Fatalf("read role-id: %v", err)
 	}
-	secretID := write(t, ctx, c, "auth/approle/role/nailed-ra/secret-id", map[string]interface{}{})
+	secretID := testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra/secret-id", map[string]interface{}{})
 	return roleID.Data["role_id"].(string), secretID.Data["secret_id"].(string)
-}
-
-func write(t *testing.T, ctx context.Context, c *api.Client, path string, data map[string]interface{}) *api.Secret {
-	t.Helper()
-	secret, err := c.Logical().WriteWithContext(ctx, path, data)
-	if err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
-	return secret
 }
 
 // genCSR builds a P-256 CSR whose CN must NOT survive into the issued cert.
