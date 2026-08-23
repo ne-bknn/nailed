@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
 	"github.com/ne-bknn/nailed/ra/internal/port"
+	"github.com/ne-bknn/nailed/ra/internal/testutil"
 )
 
 // The integration test provisions a dev-mode OpenBao the way PLAN.md §7
@@ -50,19 +50,7 @@ path "pki_int/crl"           { capabilities = ["read"] }
 `
 
 func TestMain(m *testing.M) {
-	// testcontainers-go probes docker sockets only; point it at rootless
-	// podman when nothing is configured. Ryuk needs a privileged container
-	// under rootless podman, so disable it — containers are terminated by
-	// t.Cleanup instead.
-	if os.Getenv("DOCKER_HOST") == "" {
-		sock := fmt.Sprintf("/run/user/%d/podman/podman.sock", os.Getuid())
-		if _, err := os.Stat(sock); err == nil {
-			os.Setenv("DOCKER_HOST", "unix://"+sock)
-			if os.Getenv("TESTCONTAINERS_RYUK_DISABLED") == "" {
-				os.Setenv("TESTCONTAINERS_RYUK_DISABLED", "true")
-			}
-		}
-	}
+	testutil.EnsureContainerEnv()
 	os.Exit(m.Run())
 }
 
