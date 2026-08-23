@@ -1,0 +1,91 @@
+package enroll
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+)
+
+// PortalConfig is what the RA advertises at /portal/config.
+type PortalConfig struct {
+	Issuer   string `json:"issuer"`
+	ClientID string `json:"client_id"`
+}
+
+// EAB is a minted external-account-binding credential plus the tier's ACME
+// directory. The HMAC key crosses the wire exactly once.
+type EAB struct {
+	KeyID     string
+	HMACKey   []byte
+	Directory string
+}
+
+// FetchPortalConfig bootstraps the login flow from the RA URL alone.
+func FetchPortalConfig(ctx context.Context, client *http.Client, raURL string) (PortalConfig, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(raURL, "/")+"/portal/config", nil)
+	if err != nil {
+		return PortalConfig{}, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return PortalConfig{}, fmt.Errorf("enroll: portal config: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return PortalConfig{}, fmt.Errorf("enroll: portal config: HTTP %d", resp.StatusCode)
+	}
+	var cfg PortalConfig
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&cfg); err != nil {
+		return PortalConfig{}, fmt.Errorf("enroll: portal config: %w", err)
+	}
+	if cfg.Issuer == "" || cfg.ClientID == "" {
+		return PortalConfig{}, fmt.Errorf("enroll: portal config incomplete: %+v", cfg)
+	}
+	return cfg, nil
+}
+
+// MintEAB exchanges the ID token for a single-use EAB credential
+// (ra/PLAN.md §8 step 2).
+func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier string) (EAB, error) {
+	body, err := json.Marshal(map[string]string{"tier": tier})
+	if err != nil {
+		return EAB{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(raURL, "/")+"/portal/eab", bytes.NewReader(body))
+	if err != nil {
+		return EAB{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+idToken)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return EAB{}, fmt.Errorf("enroll: mint eab: %w", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if resp.StatusCode != http.StatusOK {
+		return EAB{}, fmt.Errorf("enroll: mint eab: HTTP %d: %s", resp.StatusCode, raw)
+	}
+	var out struct {
+		KeyID     string `json:"key_id"`
+		HMACKey   string `json:"hmac_key"`
+		Directory string `json:"directory"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return EAB{}, fmt.Errorf("enroll: mint eab: %w", err)
+	}
+	key, err := base64.RawURLEncoding.DecodeString(out.HMACKey)
+	if err != nil {
+		return EAB{}, fmt.Errorf("enroll: mint eab: hmac_key: %w", err)
+	}
+	if out.KeyID == "" || len(key) == 0 || out.Directory == "" {
+		return EAB{}, fmt.Errorf("enroll: mint eab: incomplete response")
+	}
+	return EAB{KeyID: out.KeyID, HMACKey: key, Directory: out.Directory}, nil
+}
