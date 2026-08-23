@@ -1,0 +1,45 @@
+// Package port defines the interfaces services depend on and adapters
+// implement (PLAN.md §4). Nothing here holds logic.
+package port
+
+import (
+	"context"
+	"time"
+)
+
+// SignRequest is a fully-derived issuance request. PolicyService produces it
+// from the verified identity + tier; the gateway adds nothing. The CA role is
+// the enforcement backstop behind the policy decision (PLAN.md §7).
+type SignRequest struct {
+	// Role is the CA-side role to sign under (e.g. "tier1").
+	Role string
+	// CSR is the PEM-encoded PKCS#10 request. The CA never sees a private key.
+	CSR []byte
+	// CommonName is the subject CN, derived by policy — not taken from the CSR.
+	CommonName string
+	TTL        time.Duration
+}
+
+// IssuedCert is the CA's answer to a SignRequest.
+type IssuedCert struct {
+	// CertPEM is the issued end-entity certificate.
+	CertPEM []byte
+	// ChainPEM is the issuing chain (intermediate up to root), PEM-concatenated.
+	ChainPEM []byte
+	// Serial is the CA's serial representation (colon-separated hex).
+	Serial   string
+	NotAfter time.Time
+}
+
+// CAGateway is the RA's only path to the CA (PLAN.md §2: the RA decides, the
+// CA only signs; the CA is never exposed to clients).
+type CAGateway interface {
+	// Sign submits a CSR under the given role and returns the issued cert.
+	Sign(ctx context.Context, req SignRequest) (IssuedCert, error)
+	// CAChain returns the CA certificate chain, PEM-concatenated.
+	CAChain(ctx context.Context) ([]byte, error)
+	// Revoke revokes by serial and reports the CA-recorded revocation time.
+	Revoke(ctx context.Context, serial string) (time.Time, error)
+	// CRL returns the current DER-encoded CRL, ready for the CRLDP.
+	CRL(ctx context.Context) ([]byte, error)
+}
