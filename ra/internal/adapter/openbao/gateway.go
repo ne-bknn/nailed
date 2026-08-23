@@ -27,6 +27,23 @@ func New(client *api.Client, mount string) *Gateway {
 	return &Gateway{client: client, mount: mount}
 }
 
+// LoginAppRole authenticates the client via AppRole (PLAN.md §7) and installs
+// the returned token on it.
+func LoginAppRole(ctx context.Context, client *api.Client, roleID, secretID string) error {
+	secret, err := client.Logical().WriteWithContext(ctx, "auth/approle/login", map[string]interface{}{
+		"role_id":   roleID,
+		"secret_id": secretID,
+	})
+	if err != nil {
+		return fmt.Errorf("openbao: approle login: %w", err)
+	}
+	if secret == nil || secret.Auth == nil || secret.Auth.ClientToken == "" {
+		return fmt.Errorf("openbao: approle login returned no token")
+	}
+	client.SetToken(secret.Auth.ClientToken)
+	return nil
+}
+
 // Sign implements port.CAGateway. The role caps everything we ask for; the
 // request carries only what PolicyService derived. CSR subject/SANs are
 // ignored (use_csr_common_name=false on the role) — PLAN.md §9.

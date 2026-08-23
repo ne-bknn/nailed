@@ -64,8 +64,12 @@ func TestGatewayLifecycle(t *testing.T) {
 	addr := startOpenBao(t, ctx)
 	root := newClient(t, addr, rootToken)
 	rootCertPEM := setupPKI(t, ctx, root)
-	raToken := setupAppRole(t, ctx, root)
-	ra := newClient(t, addr, raToken)
+	roleID, secretID := setupAppRole(t, ctx, root)
+
+	ra := newClient(t, addr, "")
+	if err := openbao.LoginAppRole(ctx, ra, roleID, secretID); err != nil {
+		t.Fatalf("LoginAppRole: %v", err)
+	}
 	gw := openbao.New(ra, mountInt)
 
 	csrPEM, pub := genCSR(t)
@@ -279,8 +283,8 @@ func setupPKI(t *testing.T, ctx context.Context, c *api.Client) []byte {
 }
 
 // setupAppRole enables AppRole auth, binds the least-privilege policy, and
-// returns a token obtained through a real role_id/secret_id login.
-func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) string {
+// returns the role_id/secret_id pair for a real login.
+func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, string) {
 	t.Helper()
 
 	if err := c.Sys().EnableAuthWithOptionsWithContext(ctx, "approle", &api.EnableAuthOptions{Type: "approle"}); err != nil {
@@ -300,15 +304,7 @@ func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) string {
 		t.Fatalf("read role-id: %v", err)
 	}
 	secretID := write(t, ctx, c, "auth/approle/role/nailed-ra/secret-id", map[string]interface{}{})
-
-	login := write(t, ctx, c, "auth/approle/login", map[string]interface{}{
-		"role_id":   roleID.Data["role_id"].(string),
-		"secret_id": secretID.Data["secret_id"].(string),
-	})
-	if login.Auth == nil || login.Auth.ClientToken == "" {
-		t.Fatal("approle login returned no token")
-	}
-	return login.Auth.ClientToken
+	return roleID.Data["role_id"].(string), secretID.Data["secret_id"].(string)
 }
 
 func write(t *testing.T, ctx context.Context, c *api.Client, path string, data map[string]interface{}) *api.Secret {

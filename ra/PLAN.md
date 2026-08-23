@@ -1,8 +1,19 @@
 # nailed — Self-Service Certificate Enrollment (RA) Plan
 
-Status: design. This document is the full plan for the enrollment system that
-issues certificates to keys held in hardware by the **nailed** clients
-(macOS Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**).
+Status: Phase 0 in progress. This document is the full plan for the enrollment
+system that issues certificates to keys held in hardware by the **nailed**
+clients (macOS Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**).
+
+Done so far: domain entities (`internal/domain`), OpenBao CAGateway with a
+testcontainers integration test (`internal/adapter/openbao`), Postgres schema +
+embedded migration runner (`migrations/`, `internal/adapter/postgres`), service
+skeleton (`cmd/ra`: env config, migrate-on-boot, `/healthz`). Decided:
+`openbao/api/v2` client, hand-rolled migrations, pgx. Next: Phase 1 ACME core.
+
+Development: `go test ./...` — integration tests need a container runtime
+(rootless podman with its API socket works out of the box; docker via
+`DOCKER_HOST`); `-short` skips them. Since OpenBao 2.6 the audit device
+(§7) is declarative server config, not an API call.
 
 ---
 
