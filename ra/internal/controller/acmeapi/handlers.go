@@ -22,6 +22,11 @@ type Handler struct {
 	Enroll      *service.Enrollment
 	CA          port.CAGateway
 	ExternalURL string
+	// Revoke and ARI back revokeCert and renewalInfo (Phase 3, revoke.go /
+	// ari.go); ARIExplanationURL is the optional RFC 9773 explanationURL.
+	Revoke            *service.Revocation
+	ARI               *service.RenewalInfo
+	ARIExplanationURL string
 }
 
 // Register mounts the ACME routes.
@@ -35,6 +40,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /acme/{tier}/authz/{id}", h.authz)
 	mux.HandleFunc("POST /acme/{tier}/challenge/{id}", h.challenge)
 	mux.HandleFunc("POST /acme/{tier}/cert/{id}", h.certificate)
+	mux.HandleFunc("POST /acme/{tier}/account/{id}", h.account)
+	mux.HandleFunc("POST /acme/{tier}/revoke-cert", h.revokeCert)
+	mux.HandleFunc("GET /acme/{tier}/renewal-info/{certid}", h.renewalInfo)
 }
 
 // setCommonHeaders adds the Replay-Nonce every ACME response must carry
@@ -104,9 +112,11 @@ func (h *Handler) directory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.writeJSON(w, r, http.StatusOK, map[string]any{
-		"newNonce":   h.url(r, "new-nonce"),
-		"newAccount": h.url(r, "new-account"),
-		"newOrder":   h.url(r, "new-order"),
+		"newNonce":    h.url(r, "new-nonce"),
+		"newAccount":  h.url(r, "new-account"),
+		"newOrder":    h.url(r, "new-order"),
+		"revokeCert":  h.url(r, "revoke-cert"),
+		"renewalInfo": h.url(r, "renewal-info"),
 		"meta": map[string]any{
 			"externalAccountRequired": true,
 		},

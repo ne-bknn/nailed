@@ -154,11 +154,16 @@ func (s *Enrollment) Finalize(
 
 	cert := domain.Certificate{
 		Serial:    issued.Serial,
+		AccountID: acc.ID,
 		Subject:   s.Policy.SubjectCN(acc),
 		Tier:      acc.Tier,
 		PolicyOID: pol.PolicyOID,
 		NotAfter:  issued.NotAfter,
+		IssuedAt:  s.Now(),
 		Status:    domain.CertActive,
+	}
+	if err := fillIssuedFields(&cert, issued.CertPEM); err != nil {
+		return domain.Order{}, err
 	}
 	if err := s.Certs.Create(ctx, cert); err != nil {
 		return domain.Order{}, err
