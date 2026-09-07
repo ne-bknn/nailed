@@ -9,6 +9,11 @@ require (
 	hegel.dev/go/hegel v0.6.33
 )
 
-require github.com/ebitengine/purego v0.11.0-alpha.6.0.20260707033313-5f49e7c49322 // indirect
+require (
+	github.com/ebitengine/purego v0.11.0-alpha.6.0.20260707033313-5f49e7c49322 // indirect
+	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
+	github.com/go-jose/go-jose/v4 v4.1.4 // indirect
+	github.com/x448/float16 v0.8.4 // indirect
+)
 
 replace github.com/ne-bknn/nailed/enroll => ../enroll

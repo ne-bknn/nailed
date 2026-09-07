@@ -77,3 +77,6 @@ build/
 linux/nailed
 windows/nailed.exe
 *.exe
+
+# Claude Code agent worktrees
+.claude/worktrees/

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/ne-bknn/nailed/enroll"
+	"github.com/ne-bknn/nailed/enroll/attobj"
 	"github.com/ne-bknn/nailed/windows/internal/cngstore"
 	"github.com/ne-bknn/nailed/windows/internal/identity"
 	"github.com/ne-bknn/nailed/windows/internal/records"
@@ -33,8 +34,8 @@ const (
 	chainFilePerm     = 0o644
 )
 
-// issued is the outcome of one ACME run: the chain and, once the enroll API
-// exposes it, the account URL to persist for SSO-less renewal.
+// issued is the outcome of one ACME run: the chain and the account URL to
+// persist for SSO-less renewal.
 type issued struct {
 	res        *enroll.Result
 	accountURL string
@@ -114,21 +115,20 @@ func loginAndMintEAB(ctx context.Context, client *http.Client, raURL, tier strin
 	return enroll.MintEAB(ctx, client, raURL, idToken, tier)
 }
 
-// runEnrollment is the single place that calls enroll.Enroll. It is written
-// against the CURRENT enroll API — Input{Directory, EAB, AccountKey,
-// HardwareModuleID, NewCSR} and Result{DER} — and is the one function to
-// adapt when the docs/ATTESTATION.md §7 API lands:
+// runEnrollment is the single place that calls enroll.Enroll (docs/ATTESTATION.md
+// §7). The account URL it returns is persisted for SSO-less renewal. What is
+// still interim on Windows, until the §3 registration and the NCryptCreateClaim
+// path (internal/pcpclaim) are wired in:
 //
-// TODO(enroll-api):
-//   - HardwareModuleID (interim "tpm-pub-sha256:…" value, identical to the
-//     Linux agent) → Input.HardwareModule = attobj.TPMIdentifier(akPub), where
-//     akPub is pcpclaim.ParseIdentityBinding(cngstore.AIKIdentityBinding(aik)).Public
+// TODO(windows-attestation):
+//   - HardwareModule carries the interim "tpm-pub-sha256:…" serial with no
+//     hwType; it becomes attobj.TPMIdentifier(akPub), where akPub is
+//     pcpclaim.ParseIdentityBinding(cngstore.AIKIdentityBinding(aik)).Public
 //     of the AK registered per §3.
-//   - Input.Attester: cngstore.ClaimSubject(key, aik, SHA-256(keyAuthorization))
-//     → pcpclaim.ParseKeyAttestation → attobj.TPMStatement{CertInfo: KeyAttest
+//   - Attester is nil (posts {}; only a stub-mode RA accepts that). It becomes
+//     cngstore.ClaimSubject(key, aik, SHA-256(keyAuthorization)) →
+//     pcpclaim.ParseKeyAttestation → attobj.TPMStatement{CertInfo: KeyAttest
 //     (size prefix stripped), Sig: Signature.DER(), PubArea: KeyBlob (stripped)}.
-//   - Input.AccountURL from records.Account.URL (EAB then nil) and
-//     Result.AccountURL back into issued.accountURL for SSO-less renewal.
 func runEnrollment(
 	ctx context.Context, m *identity.Manager, tier string, eab enroll.EAB, accountKey *ecdsa.PrivateKey,
 ) (issued, error) {
@@ -143,10 +143,10 @@ func runEnrollment(
 
 	fmt.Fprintf(os.Stderr, "Enrolling (%s) ...\n", tier)
 	res, err := enroll.Enroll(ctx, enroll.Input{
-		Directory:        eab.Directory,
-		EAB:              eab,
-		AccountKey:       accountKey,
-		HardwareModuleID: hwID,
+		Directory:      eab.Directory,
+		EAB:            &eab,
+		AccountKey:     accountKey,
+		HardwareModule: attobj.HardwareModule{Serial: hwID},
 		// The RA derives the real subject from the SSO identity; this CN is
 		// advisory only. The CSR requests the Client Authentication EKU.
 		NewCSR: func() ([]byte, error) { return m.CSR(cn) },
@@ -154,7 +154,7 @@ func runEnrollment(
 	if err != nil {
 		return issued{}, err
 	}
-	return issued{res: res}, nil // accountURL: not exposed by the current Result
+	return issued{res: res, accountURL: res.AccountURL}, nil
 }
 
 // hardwareModuleID derives the order's hardware-module identifier from the
