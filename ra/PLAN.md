@@ -1,20 +1,36 @@
 # nailed — Self-Service Certificate Enrollment (RA) Plan
 
-Status: **Phase 1 complete, Phases 2 and 3 in progress** (started
-2026-09-07). This document is the full plan for the enrollment system that
-issues certificates to keys held in hardware by the **nailed** clients (macOS
-Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**). The binding
-wire contract for attestation and lifecycle is `docs/ATTESTATION.md`; the
-shared encodings live in `enroll/attobj`.
+Status: **Phases 2 and 3 landed on the RA, the Linux agent and (lifecycle
+only) the Windows agent** (2026-09-07). This document is the full plan for
+the enrollment system that issues certificates to keys held in hardware by
+the **nailed** clients (macOS Secure Enclave via **App Attest**, Linux/Windows
+**TPM 2.0**). The binding wire contract for attestation and lifecycle is
+`docs/ATTESTATION.md`; the shared encodings live in `enroll/attobj`.
 
-Done: Phase 0 (domain entities, OpenBao CAGateway, Postgres schema + embedded
-migrations, `cmd/ra` skeleton with `/healthz`). Phase 1 RA-side (repos,
-services: EAB mint/bind, policy, enrollment, ACME lifecycle; hand-rolled RFC
-8555 endpoints on go-jose/v4 with per-tier directories and EAB; portal
-`/portal/eab` and `/portal/config`; go-oidc verifier) with an e2e test driving
-the tier-1 flow via `x/crypto/acme` against containerized OpenBao + Postgres
-+ a fake IdP. Phase 1 agent-side: the shared `../enroll` module (PKCE login,
-EAB exchange, ACME driver) wired into the Linux agent as `nailed enroll`.
+Done: Phase 0 (domain, OpenBao CAGateway, Postgres schema + migrations,
+`cmd/ra`). Phase 1 (ACME server with EAB, portal, OIDC verifier; shared
+`enroll` client; Linux `nailed enroll`). **Phase 2** — RA: strict
+`device-attest-01` verification for `tpm` (registered AK or `x5c`) and
+`apple-appattest` (with the key-binding assertion), the privacy-CA TPM
+registration (`/portal/devices/tpm/*`, credential activation), trust store,
+device registry, finalize bound to the attested key; Linux agent: AK, EK
+certificate from NV, `TPM2_ActivateCredential`, `TPM2_Certify` → WebAuthn
+`tpm` statement, lazy registration inside `enroll`; Windows: cert-store
+integration and an `NCryptCreateClaim` spike (`internal/pcpclaim`), not yet
+wired. **Phase 3** — RA: `revokeCert` (kid and jwk), portal self-revoke and
+by-device revoke, account deactivation, CRL endpoint with a last-good cache,
+ARI (RFC 9773); Linux: persisted ACME account, `renew` (ARI or last-third
+rule), `revoke`, a systemd user timer; Windows: the same commands on the
+interim identifier. Tests: property tests with hegel throughout, container
+e2e suites (`ra/internal/app/e2e*_test.go`) for strict enrollment, the Apple
+path, lifecycle, and the Linux client end to end.
+
+Next: the macOS client (App Attest + key-binding assertion, `enroll`/`renew`
+in the Swift app), Windows attestation (`NCRYPT_CLAIM_SUBJECT_ONLY` → `tpm`
+statement with the AIK chain in `x5c`, registration via
+`NCRYPT_PCP_TPM12_IDACTIVATION_PROPERTY`), Phase 4 (tier 2 proofing, officer
+API) and Phase 5 (ops). Verification on real hardware (a TPM laptop against a
+deployed RA; the Windows checklist in `windows/README.md`) has not happened.
 
 Decided (do not reopen without a reason): `openbao/api/v2`, hand-rolled
 migrations, pgx, `go-oidc/v3`, hand-rolled ACME server on `go-jose/v4`;
@@ -462,11 +478,11 @@ the ACME account). RA → CAGateway.revoke; CRL picks it up on next rotation.
   AccountBindingService (mint/consume EAB); PolicyService (tier1 role);
   EnrollmentService; persist. nailed: client-initiated OIDC + ACME client. End to
   end SSO → cert with a stub challenge.
-- **Phase 2 — Attestation (in progress).** AttestationService + AttestTrustStore;
+- **Phase 2 — Attestation. ✓ (RA, Linux; Windows spike, macOS pending)** AttestationService + AttestTrustStore;
   `device-attest-01` challenge with key-authorization binding. nailed emits
   attestation — Linux first (`TPM2_Certify`), then Windows (`NCryptCreateClaim`),
   then macOS (App Attest).
-- **Phase 3 — Lifecycle (in progress).** Renewal via new order on the persistent account;
+- **Phase 3 — Lifecycle. ✓ (RA, Linux, Windows)** Renewal via new order on the persistent account;
   RevocationService (ACME `revokeCert`, by serial / by device); CRLService +
   CRLController; portal "my certs" + self-revoke.
 - **Phase 4 — Tier 2 / extended verification.** ProofingService; OfficerAPI +

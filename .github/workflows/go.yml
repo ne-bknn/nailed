@@ -49,7 +49,7 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
       - name: Build deps for the TPM simulator
-        if: matrix.module == 'linux'
+        if: matrix.module == 'linux' || matrix.module == 'ra'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
       # Integration tests use testcontainers against the runner's Docker.
       - name: go test
@@ -68,7 +68,7 @@ jobs:
           - module: enroll
             targets: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
           - module: ra
-            targets: "FuzzParseCertID:./internal/ari"
+            targets: "FuzzParseCertID:./internal/ari FuzzValidateTPMPayload:./internal/service FuzzValidateApplePayload:./internal/service FuzzParsePublic:./internal/attest FuzzParseCertify:./internal/attest"
           - module: windows
             targets: "FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim"
     steps:
@@ -77,6 +77,9 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
+      - name: Build deps for the TPM simulator
+        if: matrix.module == 'ra'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev
       - name: fuzz smoke (30s per target)
         run: |
           set -e

@@ -58,6 +58,7 @@ workflow:
     matrix:
       - MODULE: enroll
       - MODULE: ra
+        CGO_ENABLED: "1"
       - MODULE: linux
         CGO_ENABLED: "1"
       - MODULE: windows
@@ -73,6 +74,7 @@ workflow:
     matrix:
       - MODULE: enroll
       - MODULE: ra
+        CGO_ENABLED: "1"
       - MODULE: linux
         CGO_ENABLED: "1"
       - MODULE: windows
@@ -93,8 +95,9 @@ go:test:
   stage: test
   before_script:
     - cd "$MODULE"
-    # go-tpm-tools' simulator links the reference TPM against libcrypto.
-    - if [ "$MODULE" = linux ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev; fi
+    # go-tpm-tools' simulator (linux tests, ra attestation tests) links the
+    # reference TPM against libcrypto.
+    - if [ "$MODULE" = linux ] || [ "$MODULE" = ra ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev; fi
   script:
     - $GO_TEST_CMD -short
 
@@ -107,6 +110,7 @@ go:test:integration:
   allow_failure: true
   variables:
     MODULE: ra
+    CGO_ENABLED: "1"
     DOCKER_HOST: tcp://docker:2375
     DOCKER_TLS_CERTDIR: ""
     TESTCONTAINERS_RYUK_DISABLED: "true"
@@ -114,6 +118,9 @@ go:test:integration:
     - name: docker:27-dind
       alias: docker
       command: ["--registry-mirror", "https://docker-proxy.cdek.tech"]
+  before_script:
+    - cd "$MODULE"
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev
   script:
     - $GO_TEST_CMD
 
@@ -133,7 +140,8 @@ go:fuzz:
       - MODULE: enroll
         FUZZ_TARGETS: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
       - MODULE: ra
-        FUZZ_TARGETS: "FuzzParseCertID:./internal/ari"
+        CGO_ENABLED: "1"
+        FUZZ_TARGETS: "FuzzParseCertID:./internal/ari FuzzValidateTPMPayload:./internal/service FuzzValidateApplePayload:./internal/service FuzzParsePublic:./internal/attest FuzzParseCertify:./internal/attest"
       - MODULE: windows
         FUZZ_TARGETS: "FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim"
   rules:
@@ -142,6 +150,9 @@ go:fuzz:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
     - if: $CI_COMMIT_TAG
+  before_script:
+    - cd "$MODULE"
+    - if [ "$MODULE" = ra ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev; fi
   script:
     - |
       set -e

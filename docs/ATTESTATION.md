@@ -43,10 +43,18 @@ through unchanged.
   `ECDSA-Sig-Value` for ES256 (the TPM's `TPMT_SIGNATURE` R/S are
   re-encoded), raw PKCS#1 v1.5 for RS256.
 - `x5c`: optional (nailed relaxation of WebAuthn, which requires it). When
-  present it is the AK certificate chain, leaf first, and must chain to a
-  root in the RA's attestation trust store. When absent, the AK is looked
-  up in the device registry by the order's `hardware-module` identifier.
-  Linux uses the registry path; Windows may use either.
+  present it is the AK certificate chain, leaf first; it must chain to a
+  root in `RA_ATTEST_AK_ROOTS` and the AK certificate must carry the
+  tcg-kp-AIKCertificate EKU (2.23.133.8.3). If a device is registered for
+  the order's identifier, `x5c[0]`'s key must equal the registered AK and
+  the device is linked; with no registered device the serial must be
+  `hex(SHA-256(x5c[0].RawSubjectPublicKeyInfo))` (§2) and no device is
+  linked (`certificates.device_id` stays NULL). When `x5c` is absent, the
+  AK is looked up in the device registry by the order's `hardware-module`
+  identifier, and the device must be owned by the account's subject. Linux
+  uses the registry path; Windows may use either.
+- `keyBinding` (§1.2) on a `tpm` statement is rejected: the attested key is
+  the certificate key.
 
 RA verification (WebAuthn §8.3 verification procedure + draft §5):
 `certInfo.magic == TPM_GENERATED_VALUE`, `type == TPM_ST_ATTEST_CERTIFY`,
@@ -91,11 +99,15 @@ fields in the response):
 ```
 
 The assertion is `generateAssertion(keyId, clientDataHash = SHA-256(keyAuthorization ‖ spki))`.
-RA verification (Apple "Verify the assertion"): `SHA-256(authenticatorData ‖
-SHA-256(keyAuthorization ‖ spki))` verifies under the attested App Attest
-public key; `authenticatorData.rpIdHash` matches; `signCount > 0`. On
-success the RA records `spki` as the attested public key and the finalize
-CSR check applies unchanged. Trust here is "a genuine nailed app running
+RA verification (Apple "Verify the assertion"): the 32-byte nonce
+`SHA-256(authenticatorData ‖ SHA-256(keyAuthorization ‖ spki))` is the
+*message* of an ECDSA P-256/SHA-256 signature (DER) under the attested App
+Attest public key — i.e. what CryptoKit's `signature(for: nonce)` produces;
+the client must not pre-hash differently — `authenticatorData.rpIdHash`
+matches; `signCount > 0`. On success the RA records `spki` as the attested
+public key and the finalize CSR check applies unchanged. The RA does not
+verify Apple's `receipt`. A device row is upserted per App Attest key; if
+its owner changes, ownership transfers and `proofing_state` resets. Trust here is "a genuine nailed app running
 on a real Secure Enclave asserts this key is SE-resident" — accepted per
 PLAN.md §9.
 
@@ -112,7 +124,9 @@ non-conforming values as `malformed`. The nailed private arc is
 | `1.3.6.1.4.1.64266.2.2` | App Attest | lowercase hex of the App Attest key identifier (`SHA-256` of the uncompressed P-256 point; equals `authData.credentialId`) |
 
 The identifier must match the attestation: for `tpm` the AK that signed
-`certInfo` (registered under that serial, or `x5c[0]`'s key); for
+`certInfo` — registered under that serial, or, for an `x5c`-only statement
+with no registered device, `hex(SHA-256(SubjectPublicKeyInfo DER of x5c[0]))`
+(the AK's TPMT_PUBLIC is not recoverable from a certificate); for
 `apple-appattest` the attested key identifier. Client-asserted values never
 establish identity (PLAN.md §2). Issued certificates omit the identifier by
 default (privacy-preserving issuance, draft §7.4).
@@ -142,12 +156,28 @@ POST /portal/devices/tpm/register/{registration_id}/activate
 ```
 
 RA checks at register: EK certificate chains to a TPM vendor root in the
-trust store (`RA_ATTEST_TPM_ROOTS`, a directory or PEM bundle); AK `pubArea`
-attributes as above. At activate: constant-time compare of the secret
-(hashed at rest), then upsert `devices` (owner subject, platform, `ak_pub`,
-`ek_pub`, `ek_cert`, serial). Re-registering the same AK for the same
-subject is idempotent. Clients strip the 2-byte size prefix when a TPM API
-wants the inner bytes (go-tpm's `ActivateCredential` takes the TPM2B forms).
+trust store (`RA_ATTEST_TPM_ROOTS`, a directory or PEM bundle; the TCG
+critical `directoryName` SAN is tolerated); the EK public key is taken
+from the certificate, never re-derived; AK `pubArea` attributes
+`fixedTPM | fixedParent | sensitiveDataOrigin | userWithAuth | restricted | sign`,
+`decrypt` clear, symmetric NULL, scheme ECDSA/SHA-256 on P-256, nameAlg
+SHA-256. The credential is `credactivation.Generate(aik = HashValue{SHA-256,
+Name(ak_pub) without its 2-byte alg prefix}, ekPub, symBlockSize = 16
+(AES-128 from the EK template), secret ≤ 32 bytes)`. At activate:
+constant-time compare of the secret (hashed at rest), then upsert `devices`
+(owner subject, platform, `ak_pub`, `ek_pub`, `ek_cert`, serial). One attempt
+per registration: a wrong secret spends it (`403 activation_failed`), an
+already-activated one answers `410`, another subject's `404`. Re-registering
+the same AK for the same subject is idempotent.
+
+Client side: the EK is recreated from the TCG EK Credential Profile B.3/B.4
+templates that the low-range certificate indices correspond to
+(go-tpm `RSAEKTemplate` / `ECCEKTemplate`: `unique` **zero-filled to full
+size**, `adminWithPolicy`, `restricted | decrypt`, AES-128-CFB, `authPolicy`
+= `PolicySecret(TPM_RH_ENDORSEMENT)`); the derived key must equal the
+certificate's. `TPM2_ActivateCredential` takes the inner bytes: clients
+check and strip the 2-byte TPM2B size prefixes (a blob whose prefix does not
+match its length is refused before touching the TPM).
 
 Errors: `401` bad token, `400` malformed, `403 {"error":"untrusted_ek"}`,
 `403 {"error":"activation_failed"}`, `410` expired registration.
@@ -156,7 +186,11 @@ Errors: `401` bad token, `400` malformed, `403 {"error":"untrusted_ek"}`,
 
 Challenge POST payload: `{"attObj": "...", "keyBinding"?: {...}}` (§1).
 On rejection the RA answers the ACME problem `urn:ietf:params:acme:error:badAttestationStatement`
-with a `detail` and sets the challenge and authorization `invalid`.
+with a `detail` and sets the challenge and authorization `invalid`. In
+strict mode only `hardware-module` authorizations can be validated
+(`permanent-identifier` challenges are rejected); `RA_ATTESTATION=stub`
+accepts any response, logs a warning per challenge, and is the only mode in
+which finalize does not demand an attested key.
 On success the RA stores the attested SPKI and device id on the
 authorization; `finalize` rejects a CSR whose SubjectPublicKeyInfo differs
 (`badCSR`). The certificate index row links the device.
@@ -168,16 +202,23 @@ authorization; `finalize` rejects a CSR whose SubjectPublicKeyInfo differs
   with a fresh `device-attest-01` (no SSO). `newAccount` with a fresh EAB
   is only for first enrollment or after the account was revoked.
 - **Renewal window:** clients renew when less than 1/3 of the validity
-  remains, or when ARI says so. The RA serves ARI
+  remains, or when ARI says so (the client rule is `now >= start`; the
+  renewal timer's randomized delay spreads load). The RA serves ARI
   (`renewalInfo` in the directory, RFC 9773) computed from the certificate
-  index: window = `[notAfter − max(1/3 validity, 4h), notAfter − max(1/6 validity, 1h)]`,
-  `explanationURL` optional; a revoked certificate gets an immediate window.
+  index: window = `[notAfter − max(1/3 validity, 4h), notAfter − max(1/6 validity, 1h)]`
+  clamped into the validity (a validity of one hour or less yields the whole
+  validity), `Retry-After = clamp((end − start)/2, 1h, 6h)`, `explanationURL`
+  optional (`RA_ARI_EXPLANATION_URL`); a revoked certificate gets an
+  immediate window. Clients treat the ACME problems `accountDoesNotExist`
+  and `unauthorized` on any account-authenticated POST as "the account is
+  gone": fall back to SSO + EAB + `newAccount`.
 - **Revocation:** `revokeCert` (RFC 8555 §7.6) accepts JWS by the issuing
   account (`kid`) or by the certificate key (`jwk`); portal
   `POST /portal/certificates/{serial}/revoke` (Bearer, own subject only);
   by device `POST /portal/devices/{id}/revoke` revokes every active
-  certificate on the device and deactivates ACME accounts that only ever
-  enrolled through it. All paths go through `CAGateway.Revoke` and mark the
+  certificate on the device and sets ACME accounts that only ever enrolled
+  through it to `revoked` (server-initiated). ACME account deactivation
+  (`POST` the account URL with `{"status":"deactivated"}`) is supported. All paths go through `CAGateway.Revoke` and mark the
   index row.
 - **CRL:** `GET /crl` (plain HTTP, `application/pkix-crl`) serves the CA's
   DER CRL from an in-memory cache refreshed on a timer
@@ -227,9 +268,14 @@ func Enroll(ctx context.Context, in Input) (*Result, error)
 func Revoke(ctx context.Context, directory string, accountKey crypto.Signer, accountURL string, certDER []byte, reason int) error
 ```
 
-Agents persist `AccountKey` + `AccountURL` + `Directory` next to the identity
-(Linux: `$NAILED_HOME/acme-account.{key,json}`), and expose `renew`
-(no SSO; falls back to a full `enroll` when the account is rejected) and
-`revoke`. TPM agents also persist the AK blob and the registered
-`hardware_module` value; registration (§3) happens lazily inside `enroll`
-when no AK is stored yet.
+Also in the module: `IsAccountRejected(err)`, `RenewalInfo` / `NeedsRenewal` /
+`ARICertID` (ARI client), and the §3 portal calls `RegisterTPM` /
+`ActivateTPM`. Agents persist `AccountKey` + `AccountURL` + `Directory` next
+to the identity (Linux: `$NAILED_HOME/acme-account.{key,json}`; Windows:
+`%LOCALAPPDATA%\nailed`), and expose `renew` (no SSO; exit code 3 when only
+an interactive `enroll` can recover) and `revoke`. TPM agents also persist
+the AK blob and the registered `hardware_module` value; the registration
+orchestration (§3) lives in the agent CLI, which runs it lazily during
+`enroll` when no device record exists for the RA. A new identity is a new
+device: certificate, chain, AK and device registration are discarded; the
+ACME account (the user's) is kept.
