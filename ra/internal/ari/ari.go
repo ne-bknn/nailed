@@ -18,9 +18,10 @@ import (
 // certificate identifier.
 var ErrMalformed = errors.New("ari: malformed certificate identifier")
 
-// maxIDLen bounds Parse input. A 20-byte AKI and a 20-byte serial encode to
-// under 60 characters; anything much longer is not a certID.
-const maxIDLen = 256
+// MaxIDLen bounds Parse input. A 20-byte AKI and a 20-byte serial encode to
+// under 60 characters; the bound only keeps pathological URLs out and is
+// generous because RFC 5280 does not cap key identifier length.
+const MaxIDLen = 1024
 
 // encoding is base64url without padding, strict so that every accepted id
 // re-encodes to itself (no non-canonical trailing bits).
@@ -52,7 +53,7 @@ func FromCertificate(cert *x509.Certificate) (string, error) {
 // Parse splits an identifier into the AKI key identifier and the serial.
 // It never panics; every malformed input is ErrMalformed.
 func Parse(id string) ([]byte, *big.Int, error) {
-	if len(id) > maxIDLen {
+	if len(id) > MaxIDLen {
 		return nil, nil, fmt.Errorf("%w: too long", ErrMalformed)
 	}
 	akiPart, serialPart, ok := strings.Cut(id, ".")

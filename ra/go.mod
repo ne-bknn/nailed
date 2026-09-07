@@ -9,6 +9,7 @@ require (
 	github.com/openbao/openbao/api/v2 v2.6.0
 	github.com/testcontainers/testcontainers-go v0.44.0
 	golang.org/x/crypto v0.55.0
+	hegel.dev/go/hegel v0.6.33
 )
 
 require (
@@ -81,5 +82,4 @@ require (
 	golang.org/x/text v0.41.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	hegel.dev/go/hegel v0.6.33 // indirect
 )
