@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"time"
 
 	"golang.org/x/term"
 
@@ -30,6 +31,7 @@ func cmdStatus(args []string) error {
 	fmt.Printf("Store:       %s\n", m.Dir())
 	if !st.HasIdentity {
 		fmt.Println("Identity:    none (run 'nailed generate-identity')")
+		printLifecycleStatus(st)
 		return nil
 	}
 	fmt.Println("Identity:    present")
@@ -48,10 +50,45 @@ func cmdStatus(args []string) error {
 	}
 	if st.HasCertificate {
 		fmt.Printf("Certificate: present — %s\n", st.CertSubject)
+		fmt.Printf("Validity:    %s → %s (%s)\n",
+			st.CertNotBefore.Format(time.RFC3339), st.CertNotAfter.Format(time.RFC3339),
+			daysLeft(time.Now(), st.CertNotAfter))
 	} else {
 		fmt.Println("Certificate: none")
 	}
+	printLifecycleStatus(st)
 	return nil
+}
+
+// printLifecycleStatus prints the attestation and ACME records, which exist
+// independently of the leaf key.
+func printLifecycleStatus(st identity.Status) {
+	if st.HasAK {
+		fmt.Printf("Attestation: AK present — hardware-module %s\n", st.HardwareModule)
+	} else {
+		fmt.Println("Attestation: no AK (created by 'nailed enroll')")
+	}
+	if st.HasDevice {
+		fmt.Printf("Device:      registered with %s (id %s, %s)\n",
+			st.Device.RAURL, st.Device.DeviceID, st.Device.RegisteredAt.Format(time.RFC3339))
+	} else {
+		fmt.Println("Device:      not registered")
+	}
+	if st.HasAccount {
+		fmt.Printf("ACME acct:   %s (%s, directory %s)\n", st.Account.URL, st.Account.Tier, st.Account.Directory)
+	} else {
+		fmt.Println("ACME acct:   none (renewal needs 'nailed enroll' first)")
+	}
+}
+
+// daysLeft describes how far notAfter is from now, in whole days.
+func daysLeft(now, notAfter time.Time) string {
+	const day = 24 * time.Hour
+	left := notAfter.Sub(now)
+	if left < 0 {
+		return fmt.Sprintf("expired %d days ago", int(-left/day))
+	}
+	return fmt.Sprintf("%d days left", int(left/day))
 }
 
 func cmdGenerateIdentity(args []string) error {
