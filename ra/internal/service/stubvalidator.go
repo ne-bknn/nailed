@@ -7,16 +7,16 @@ import (
 	"github.com/ne-bknn/nailed/ra/internal/domain"
 )
 
-// StubChallengeValidator is the PHASE 1 STUB (PLAN.md §10): it accepts every
-// device-attest-01 challenge WITHOUT verifying anything. It exists only so the
-// SSO → EAB → ACME → cert pipeline can run end to end before AttestationService
-// lands in Phase 2. It must never reach a real deployment; wiring it logs a
-// warning at startup.
+// StubChallengeValidator is the Phase 1 STUB (PLAN.md §10), kept for lab use
+// under RA_ATTESTATION=stub: it accepts every device-attest-01 challenge
+// WITHOUT verifying anything and records no attested key, so finalize runs
+// with Enrollment.AllowUnattestedKey. It must never reach a real deployment;
+// wiring it logs a warning at startup and on every accepted challenge.
 type StubChallengeValidator struct{}
 
 // Validate implements port.ChallengeValidator by unconditionally trusting.
 func (StubChallengeValidator) Validate(
-	ctx context.Context, ch domain.Challenge, authz domain.Authorization, _ []byte,
+	ctx context.Context, _ domain.Account, ch domain.Challenge, authz domain.Authorization, _ []byte,
 ) (domain.AttestationResult, error) {
 	slog.WarnContext(ctx, "STUB challenge validator accepted a challenge without attestation",
 		"challenge", ch.ID, "identifier", authz.Identifier.Value)

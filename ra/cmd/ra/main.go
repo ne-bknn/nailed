@@ -21,8 +21,10 @@ import (
 	"github.com/ne-bknn/nailed/ra/internal/adapter/oidc"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
+	"github.com/ne-bknn/nailed/ra/internal/adapter/truststore"
 	"github.com/ne-bknn/nailed/ra/internal/app"
 	"github.com/ne-bknn/nailed/ra/internal/config"
+	"github.com/ne-bknn/nailed/ra/internal/port"
 	"github.com/ne-bknn/nailed/ra/internal/service"
 	"github.com/ne-bknn/nailed/ra/migrations"
 )
@@ -141,18 +143,36 @@ func mountACME(
 	if err != nil {
 		return err
 	}
-	// PHASE 1: attestation is stubbed — every device-attest-01 challenge
-	// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
-	slog.WarnContext(ctx, "STUB challenge validator active: device attestation is NOT verified")
+	store, err := truststore.Load(truststore.Config{
+		TPMRoots:  cfg.Attest.TPMRoots,
+		AKRoots:   cfg.Attest.AKRoots,
+		AppleRoot: cfg.Attest.AppleRoot,
+	})
+	if err != nil {
+		return err
+	}
+	if cfg.Attest.TPMRoots == "" {
+		slog.WarnContext(ctx, "no tpm vendor roots configured: tpm device registration will reject every ek")
+	}
+	// Nil selects the strict service.Attestation inside app.New; the stub
+	// accepts every device-attest-01 challenge unverified (lab only).
+	var validator port.ChallengeValidator
+	if cfg.Attest.Mode == config.AttestStub {
+		slog.WarnContext(ctx, "STUB challenge validator active: device attestation is NOT verified")
+		validator = service.StubChallengeValidator{}
+	}
 	a := app.New(app.Config{
-		ExternalURL:  cfg.ExternalURL,
-		OIDCIssuer:   cfg.OIDC.Issuer,
-		OIDCClientID: cfg.OIDC.ClientID,
+		ExternalURL:      cfg.ExternalURL,
+		OIDCIssuer:       cfg.OIDC.Issuer,
+		OIDCClientID:     cfg.OIDC.ClientID,
+		AppleAppID:       cfg.Attest.AppleAppID,
+		AppleDevelopment: cfg.Attest.AppleDevelopment,
 	}, app.Deps{
-		Pool:      pool,
-		CA:        openbao.New(bao, cfg.OpenBao.Mount),
-		Verifier:  verifier,
-		Validator: service.StubChallengeValidator{},
+		Pool:       pool,
+		CA:         openbao.New(bao, cfg.OpenBao.Mount),
+		Verifier:   verifier,
+		Validator:  validator,
+		TrustStore: store,
 	})
 	mux.Handle("/acme/", a.Handler())
 	mux.Handle("/portal/", a.Handler())

@@ -45,6 +45,10 @@ type AttestationResult struct {
 	// HardwareIdentity is the attested device identity: the EK/AK-derived
 	// serial (TPM) or the App Attest keyId (macOS).
 	HardwareIdentity string
+	// DeviceID is the registry Device the attestation resolved to; the
+	// certificate index links through it. Empty only when a tpm statement's
+	// AK was certified by an x5c chain and no device is registered for it.
+	DeviceID string
 }
 
 // Trusted reports whether every challenge-time binding held. The CSR-key check

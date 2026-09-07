@@ -26,12 +26,16 @@ type Handler struct {
 	// bootstrap the login flow from the RA URL alone.
 	OIDCIssuer   string
 	OIDCClientID string
+	// Registration is the privacy CA behind /portal/devices/tpm (devices.go).
+	Registration *service.TPMRegistration
 }
 
 // Register mounts the portal routes.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /portal/config", h.config)
 	mux.HandleFunc("POST /portal/eab", h.mintEAB)
+	mux.HandleFunc("POST /portal/devices/tpm/register", h.registerTPM)
+	mux.HandleFunc("POST /portal/devices/tpm/register/{id}/activate", h.activateTPM)
 }
 
 // config tells agents where to log in. Public by design — it carries only

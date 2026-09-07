@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/ne-bknn/nailed/ra/internal/domain"
@@ -23,6 +25,12 @@ type Enrollment struct {
 	Validator  port.ChallengeValidator
 	Policy     *Policy
 	Now        func() time.Time
+	// AllowUnattestedKey skips the finalize-time "CSR key == attested key"
+	// check when the authorization recorded no attested key. Only the
+	// stub validator (RA_ATTESTATION=stub) produces such authorizations;
+	// app.New sets this exactly when the stub is wired. Never set it with
+	// service.Attestation.
+	AllowUnattestedKey bool
 }
 
 // ErrOrderNotReady maps to ACME orderNotReady: finalize before authorization.
@@ -31,10 +39,15 @@ var ErrOrderNotReady = errors.New("order is not ready")
 // ErrBadCSR maps to ACME badCSR.
 var ErrBadCSR = errors.New("bad csr")
 
-// ValidateChallenge runs the ChallengeValidator over the client's response and
-// walks the challenge → authz → order state machines. A validator rejection
-// invalidates the challenge and its authorization.
-func (s *Enrollment) ValidateChallenge(ctx context.Context, chalID string, payload []byte) (domain.Challenge, error) {
+// ValidateChallenge runs the ChallengeValidator over the client's response
+// on behalf of acc (the order's account) and walks the challenge → authz →
+// order state machines. A validator rejection invalidates the challenge and
+// its authorization and is returned wrapping ErrBadAttestation (draft §5);
+// success records the attested key and device on the authorization
+// (docs/ATTESTATION.md §4).
+func (s *Enrollment) ValidateChallenge(
+	ctx context.Context, chalID string, acc domain.Account, payload []byte,
+) (domain.Challenge, error) {
 	ch, err := s.Challenges.Get(ctx, chalID)
 	if err != nil {
 		return domain.Challenge{}, err
@@ -48,7 +61,7 @@ func (s *Enrollment) ValidateChallenge(ctx context.Context, chalID string, paylo
 		return domain.Challenge{}, err
 	}
 
-	result, verr := s.Validator.Validate(ctx, ch, authz, payload)
+	result, verr := s.Validator.Validate(ctx, acc, ch, authz, payload)
 	if verr != nil || !result.Trusted() {
 		_ = ch.TransitionTo(domain.ChallengeInvalid)
 		authz.Status = domain.AuthzInvalid
@@ -59,7 +72,7 @@ func (s *Enrollment) ValidateChallenge(ctx context.Context, chalID string, paylo
 			return domain.Challenge{}, err
 		}
 		if verr == nil {
-			verr = errors.New("attestation not trusted")
+			verr = fmt.Errorf("%w: attestation not trusted", ErrBadAttestation)
 		}
 		return ch, fmt.Errorf("challenge validation: %w", verr)
 	}
@@ -70,6 +83,8 @@ func (s *Enrollment) ValidateChallenge(ctx context.Context, chalID string, paylo
 	}
 	ch.ValidatedAt = &now
 	authz.Status = domain.AuthzValid
+	authz.AttestedPub = result.AttestedPub
+	authz.DeviceID = result.DeviceID
 	if err := s.Challenges.Update(ctx, ch); err != nil {
 		return domain.Challenge{}, err
 	}
@@ -85,8 +100,8 @@ func (s *Enrollment) promoteOrder(ctx context.Context, orderID string) error {
 	if err != nil {
 		return err
 	}
-	for _, a := range authzs {
-		if a.Status != domain.AuthzValid {
+	for i := range authzs {
+		if authzs[i].Status != domain.AuthzValid {
 			return nil
 		}
 	}
@@ -100,9 +115,10 @@ func (s *Enrollment) promoteOrder(ctx context.Context, orderID string) error {
 	return s.Orders.Update(ctx, order)
 }
 
-// Finalize checks the CSR, signs via the CA under the account's tier profile,
-// persists the certificate index, and completes the order. Phase 2 adds the
-// CSR-key == attested-key check here (PLAN.md §8 step 7).
+// Finalize checks the CSR — well-formed, self-signed, and carrying exactly
+// the attested public key (PLAN.md §8 step 7, docs/ATTESTATION.md §4) —
+// signs via the CA under the account's tier profile, persists the
+// certificate index linked to the attested device, and completes the order.
 func (s *Enrollment) Finalize(
 	ctx context.Context, orderID string, acc domain.Account, csrDER []byte,
 ) (domain.Order, error) {
@@ -123,6 +139,13 @@ func (s *Enrollment) Finalize(
 	}
 	if err = csr.CheckSignature(); err != nil {
 		return domain.Order{}, fmt.Errorf("%w: %w", ErrBadCSR, err)
+	}
+	attested, err := s.attestedAuthz(ctx, orderID)
+	if err != nil {
+		return domain.Order{}, err
+	}
+	if err = s.checkAttestedKey(ctx, attested, csr); err != nil {
+		return domain.Order{}, err
 	}
 
 	pol, err := s.Policy.For(acc.Tier)
@@ -157,6 +180,7 @@ func (s *Enrollment) Finalize(
 		Subject:   s.Policy.SubjectCN(acc),
 		Tier:      acc.Tier,
 		PolicyOID: pol.PolicyOID,
+		DeviceID:  attested.DeviceID,
 		NotAfter:  issued.NotAfter,
 		Status:    domain.CertActive,
 	}
@@ -172,4 +196,39 @@ func (s *Enrollment) Finalize(
 		return domain.Order{}, err
 	}
 	return order, nil
+}
+
+// attestedAuthz returns the order's hardware-module authorization, the one
+// whose challenge recorded the attested key.
+func (s *Enrollment) attestedAuthz(ctx context.Context, orderID string) (domain.Authorization, error) {
+	authzs, err := s.Authzs.ListByOrder(ctx, orderID)
+	if err != nil {
+		return domain.Authorization{}, err
+	}
+	for i := range authzs {
+		if authzs[i].Identifier.Type == domain.IdentifierHardwareModule {
+			return authzs[i], nil
+		}
+	}
+	return domain.Authorization{}, errors.New("order has no hardware-module authorization")
+}
+
+// checkAttestedKey is the draft §8 "attested public key == CSR key" leg of
+// the three-way binding: the SubjectPublicKeyInfo DER must match byte for
+// byte.
+func (s *Enrollment) checkAttestedKey(
+	ctx context.Context, authz domain.Authorization, csr *x509.CertificateRequest,
+) error {
+	if len(authz.AttestedPub) == 0 {
+		if !s.AllowUnattestedKey {
+			return fmt.Errorf("%w: authorization carries no attested key", ErrBadCSR)
+		}
+		slog.WarnContext(ctx, "STUB attestation: finalizing without an attested key check",
+			"authorization", authz.ID)
+		return nil
+	}
+	if !bytes.Equal(csr.RawSubjectPublicKeyInfo, authz.AttestedPub) {
+		return fmt.Errorf("%w: csr public key does not match the attested key", ErrBadCSR)
+	}
+	return nil
 }

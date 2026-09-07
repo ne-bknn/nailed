@@ -25,15 +25,23 @@ type Config struct {
 	EABTTL       time.Duration
 	NonceTTL     time.Duration
 	OrderTTL     time.Duration
+	// AppleAppID/AppleDevelopment configure App Attest verification
+	// (docs/ATTESTATION.md §6).
+	AppleAppID       string
+	AppleDevelopment bool
 }
 
 // Deps are the outbound adapters the app runs on.
 type Deps struct {
-	Pool      *pgxpool.Pool
-	CA        port.CAGateway
-	Verifier  port.IdentityVerifier
-	Validator port.ChallengeValidator
-	Now       func() time.Time
+	Pool     *pgxpool.Pool
+	CA       port.CAGateway
+	Verifier port.IdentityVerifier
+	// Validator decides device-attest-01 challenges. Nil selects the strict
+	// service.Attestation over TrustStore; the stub is passed explicitly
+	// (RA_ATTESTATION=stub).
+	Validator  port.ChallengeValidator
+	TrustStore port.AttestTrustStore
+	Now        func() time.Time
 }
 
 // App is the composed RA: one mux carrying the ACME and portal routes.
@@ -73,15 +81,35 @@ func New(cfg Config, deps Deps) *App {
 		EABTTL:   cfg.EABTTL,
 		Now:      deps.Now,
 	}
+	validator := deps.Validator
+	if validator == nil {
+		validator = &service.Attestation{
+			Trust:            deps.TrustStore,
+			Devices:          repos.Devices,
+			AppleAppID:       cfg.AppleAppID,
+			AppleDevelopment: cfg.AppleDevelopment,
+			Now:              deps.Now,
+		}
+	}
+	// Only the stub records no attested key; finalize must not demand one
+	// then (and must always demand one otherwise).
+	_, stub := validator.(service.StubChallengeValidator)
 	enroll := &service.Enrollment{
-		Orders:     repos.Orders,
-		Authzs:     repos.Authzs,
-		Challenges: repos.Challenges,
-		Certs:      repos.Certificates,
-		CA:         deps.CA,
-		Validator:  deps.Validator,
-		Policy:     policy,
-		Now:        deps.Now,
+		Orders:             repos.Orders,
+		Authzs:             repos.Authzs,
+		Challenges:         repos.Challenges,
+		Certs:              repos.Certificates,
+		CA:                 deps.CA,
+		Validator:          validator,
+		Policy:             policy,
+		Now:                deps.Now,
+		AllowUnattestedKey: stub,
+	}
+	registration := &service.TPMRegistration{
+		Trust:         deps.TrustStore,
+		Devices:       repos.Devices,
+		Registrations: repos.Registrations,
+		Now:           deps.Now,
 	}
 	acmeSvc := &service.ACME{
 		Nonces:     repos.Nonces,
@@ -108,6 +136,7 @@ func New(cfg Config, deps Deps) *App {
 		ExternalURL:  cfg.ExternalURL,
 		OIDCIssuer:   cfg.OIDCIssuer,
 		OIDCClientID: cfg.OIDCClientID,
+		Registration: registration,
 	}).Register(mux)
 
 	return &App{mux: mux}

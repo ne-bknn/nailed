@@ -248,10 +248,17 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !req.postAsGet {
-		// Challenge response: run validation. A rejected challenge is still a
-		// 200 with status "invalid"; the client observes it via the authz.
-		if ch, err = h.Enroll.ValidateChallenge(r.Context(), ch.ID, req.payload); err != nil {
+		// Challenge response: run validation. A rejected attestation answers
+		// badAttestationStatement with the reason as detail (draft §5); the
+		// challenge and authorization are already invalid.
+		if ch, err = h.Enroll.ValidateChallenge(r.Context(), ch.ID, *req.account, req.payload); err != nil {
 			slog.InfoContext(r.Context(), "challenge rejected", "challenge", ch.ID, "err", err)
+			if errors.Is(err, service.ErrBadAttestation) {
+				h.writeProblem(w, r, badAttestationStatement(err.Error()))
+				return
+			}
+			h.internal(w, r, err)
+			return
 		}
 	}
 	h.writeJSON(w, r, http.StatusOK, h.challengeDTO(r, ch))
@@ -355,8 +362,8 @@ func (h *Handler) orderDTO(r *http.Request, order domain.Order, authzs []domain.
 		identifiers = append(identifiers, identifierDTO{Type: string(id.Type), Value: id.Value})
 	}
 	authzURLs := make([]string, 0, len(authzs))
-	for _, a := range authzs {
-		authzURLs = append(authzURLs, h.url(r, "authz", a.ID))
+	for i := range authzs {
+		authzURLs = append(authzURLs, h.url(r, "authz", authzs[i].ID))
 	}
 	dto := map[string]any{
 		fieldStatus:      string(order.State),

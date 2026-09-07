@@ -48,6 +48,12 @@ func badCSR(detail string) *problem {
 	return &problem{Type: acmeErrorPrefix + "badCSR", Detail: detail, status: http.StatusBadRequest}
 }
 
+// badAttestationStatement is draft-ietf-acme-device-attest §5 / §9.3: the
+// attestation failed a verification step; detail says which.
+func badAttestationStatement(detail string) *problem {
+	return &problem{Type: acmeErrorPrefix + "badAttestationStatement", Detail: detail, status: http.StatusBadRequest}
+}
+
 func notFound(detail string) *problem {
 	return &problem{Type: acmeErrorPrefix + "malformed", Detail: detail, status: http.StatusNotFound}
 }
