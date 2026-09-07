@@ -3,6 +3,8 @@ module github.com/ne-bknn/nailed/windows
 go 1.26.4
 
 require (
+	github.com/ne-bknn/nailed/enroll v0.0.0
+	golang.org/x/crypto v0.55.0
 	golang.org/x/sys v0.47.0
 	hegel.dev/go/hegel v0.6.33
 )
