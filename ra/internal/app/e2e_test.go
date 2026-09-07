@@ -8,6 +8,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -19,9 +20,11 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -507,6 +510,13 @@ func (en *enrolled) finalize(
 // checkProfile asserts the tier-1 profile and the chain to the test root.
 func (e *env) checkProfile(t *testing.T, leaf *x509.Certificate, ders [][]byte) {
 	t.Helper()
+	checkProfile(t, e.rootPEM, leaf, ders)
+}
+
+// checkProfile asserts the tier-1 profile of leaf and that ders (leaf
+// first) chains to rootPEM.
+func checkProfile(t *testing.T, rootPEM []byte, leaf *x509.Certificate, ders [][]byte) {
+	t.Helper()
 	ekuOK := false
 	for _, eku := range leaf.ExtKeyUsage {
 		ekuOK = ekuOK || eku == x509.ExtKeyUsageClientAuth
@@ -522,7 +532,7 @@ func (e *env) checkProfile(t *testing.T, leaf *x509.Certificate, ders [][]byte) 
 		t.Errorf("policy OIDs = %v, want %s", leaf.PolicyIdentifiers, tier1OID)
 	}
 	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(e.rootPEM) {
+	if !roots.AppendCertsFromPEM(rootPEM) {
 		t.Fatal("bad root PEM")
 	}
 	inters := x509.NewCertPool()
@@ -592,13 +602,13 @@ func expectACMEError(t *testing.T, err error, problemType string) {
 }
 
 // portalPost is a Bearer-authenticated JSON POST to the portal.
-func portalPost(t *testing.T, ctx context.Context, url, idToken string, payload any, wantStatus int, out any) {
+func portalPost(t *testing.T, ctx context.Context, endpoint, idToken string, payload any, wantStatus int, out any) {
 	t.Helper()
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -611,11 +621,11 @@ func portalPost(t *testing.T, ctx context.Context, url, idToken string, payload 
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != wantStatus {
 		raw, _ := io.ReadAll(resp.Body)
-		t.Fatalf("%s: status %d (%s), want %d", url, resp.StatusCode, raw, wantStatus)
+		t.Fatalf("%s: status %d (%s), want %d", endpoint, resp.StatusCode, raw, wantStatus)
 	}
 	if out != nil {
 		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-			t.Fatalf("decode %s response: %v", url, err)
+			t.Fatalf("decode %s response: %v", endpoint, err)
 		}
 	}
 }
@@ -681,14 +691,14 @@ func startEnv(t *testing.T, ctx context.Context) *env {
 	strictDeps := app.Deps{Pool: pool, CA: gw, Verifier: verifier, TrustStore: store}
 	stubDeps := strictDeps
 	stubDeps.Validator = service.StubChallengeValidator{}
-	e.strict = newServer(t, func(url string) http.Handler {
+	e.strict = newServer(t, func(base string) http.Handler {
 		return app.New(app.Config{
-			ExternalURL: url, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID, AppleAppID: appleAppID,
+			ExternalURL: base, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID, AppleAppID: appleAppID,
 		}, strictDeps).Handler()
 	})
-	e.stub = newServer(t, func(url string) http.Handler {
+	e.stub = newServer(t, func(base string) http.Handler {
 		return app.New(app.Config{
-			ExternalURL: url, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID,
+			ExternalURL: base, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID,
 		}, stubDeps).Handler()
 	})
 	return e
@@ -696,7 +706,7 @@ func startEnv(t *testing.T, ctx context.Context) *env {
 
 // newServer starts an httptest server whose handler is built once the URL
 // is known (the app needs its external URL before the listener exists).
-func newServer(t *testing.T, build func(url string) http.Handler) *httptest.Server {
+func newServer(t *testing.T, build func(base string) http.Handler) *httptest.Server {
 	t.Helper()
 	var handler http.Handler
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -739,11 +749,40 @@ func mintEAB(t *testing.T, base, idToken, tier string, wantStatus int) map[strin
 	return out
 }
 
-// fakeIDP is a minimal OIDC issuer: discovery + JWKS + RS256-signed ID tokens.
+// fakeIDP is a minimal OIDC issuer: discovery + JWKS + RS256-signed ID
+// tokens, plus the authorization-code + PKCE endpoints a client's browser
+// login walks through (enroll.Login): /auth redirects to the client's
+// loopback redirect_uri with a code, /token exchanges the code for an ID
+// token of the subject set by loginAs.
 type fakeIDP struct {
 	srv    *httptest.Server
 	key    *rsa.PrivateKey
 	signer jose.Signer
+
+	mu      sync.Mutex
+	subject string               // who the next browser login signs in as
+	codes   map[string]authGrant // outstanding authorization codes
+	issued  int                  // ID tokens handed out by the token endpoint
+}
+
+// authGrant is what /auth remembers about a code until /token redeems it.
+type authGrant struct {
+	subject   string
+	challenge string // PKCE code_challenge (S256)
+}
+
+// loginAs sets the subject the authorization endpoint signs in.
+func (f *fakeIDP) loginAs(subject string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.subject = subject
+}
+
+// logins counts the browser logins completed at the token endpoint.
+func (f *fakeIDP) logins() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.issued
 }
 
 func startFakeIDP(t *testing.T) *fakeIDP {
@@ -760,7 +799,7 @@ func startFakeIDP(t *testing.T) *fakeIDP {
 		t.Fatal(err)
 	}
 
-	idp := &fakeIDP{key: key, signer: signer}
+	idp := &fakeIDP{key: key, signer: signer, codes: map[string]authGrant{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -780,12 +819,81 @@ func startFakeIDP(t *testing.T) *fakeIDP {
 			{Key: &key.PublicKey, KeyID: "test-key", Algorithm: "RS256", Use: "sig"},
 		}})
 	})
+	mux.HandleFunc("GET /auth", idp.authorize)
+	mux.HandleFunc("POST /token", idp.token)
 	idp.srv = httptest.NewServer(mux)
 	t.Cleanup(idp.srv.Close)
 	return idp
 }
 
 func (f *fakeIDP) issuer() string { return f.srv.URL }
+
+// authorize is the authorization endpoint: it checks the PKCE request the
+// enroll module builds and sends the "browser" back to the client's
+// loopback redirect_uri with a single-use code and the client's state.
+func (f *fakeIDP) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("response_type") != "code" || q.Get("client_id") != clientID ||
+		q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "" || q.Get("state") == "" {
+		http.Error(w, "bad authorization request: "+r.URL.RawQuery, http.StatusBadRequest)
+		return
+	}
+	redirect, err := url.Parse(q.Get("redirect_uri"))
+	if err != nil || redirect.Scheme != "http" || redirect.Hostname() != "127.0.0.1" || redirect.Path != "/callback" {
+		// RFC 8252 §7.3: a native client redirects to a loopback address.
+		http.Error(w, "redirect_uri is not a loopback callback: "+q.Get("redirect_uri"), http.StatusBadRequest)
+		return
+	}
+	var raw [16]byte
+	if _, err = rand.Read(raw[:]); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	code := hex.EncodeToString(raw[:])
+	f.mu.Lock()
+	f.codes[code] = authGrant{subject: f.subject, challenge: q.Get("code_challenge")}
+	f.mu.Unlock()
+	redirect.RawQuery = url.Values{"code": {code}, "state": {q.Get("state")}}.Encode()
+	// The redirect target was validated above to be the client's own
+	// loopback callback; that is the OAuth redirect, not an open one.
+	w.Header().Set("Location", redirect.String())
+	w.WriteHeader(http.StatusFound)
+}
+
+// token is the token endpoint: it redeems a code once, verifies the PKCE
+// verifier against the challenge seen at /auth, and answers with an ID
+// token for the subject that logged in.
+func (f *fakeIDP) token(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	grant, ok := f.codes[r.PostForm.Get("code")]
+	delete(f.codes, r.PostForm.Get("code"))
+	f.mu.Unlock()
+	sum := sha256.Sum256([]byte(r.PostForm.Get("code_verifier")))
+	w.Header().Set("Content-Type", "application/json")
+	switch {
+	case r.PostForm.Get("grant_type") != "authorization_code", r.PostForm.Get("client_id") != clientID:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_request"})
+		return
+	case !ok, base64.RawURLEncoding.EncodeToString(sum[:]) != grant.challenge:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid_grant"})
+		return
+	}
+	idToken, err := f.signIDToken(grant.subject, clientID)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	f.mu.Lock()
+	f.issued++
+	f.mu.Unlock()
+	_ = json.NewEncoder(w).Encode(map[string]string{"id_token": idToken, "token_type": "Bearer"})
+}
 
 // mint signs an ID token for the subject, addressed to the RA's client id.
 func (f *fakeIDP) mint(t *testing.T, subject string) string {
@@ -797,6 +905,15 @@ func (f *fakeIDP) mint(t *testing.T, subject string) string {
 // audience, so tests can present a token meant for another relying party.
 func (f *fakeIDP) mintFor(t *testing.T, subject, audience string) string {
 	t.Helper()
+	token, err := f.signIDToken(subject, audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token
+}
+
+// signIDToken is the signing behind mint/mintFor and the token endpoint.
+func (f *fakeIDP) signIDToken(subject, audience string) (string, error) {
 	now := time.Now()
 	claims, err := json.Marshal(map[string]any{
 		"iss":   f.issuer(),
@@ -807,17 +924,13 @@ func (f *fakeIDP) mintFor(t *testing.T, subject, audience string) string {
 		"email": subject + "@corp.test",
 	})
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
 	jws, err := f.signer.Sign(claims)
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	token, err := jws.CompactSerialize()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return token
+	return jws.CompactSerialize()
 }
 
 func connectRetry(t *testing.T, ctx context.Context, dsn string) *pgx.Conn {

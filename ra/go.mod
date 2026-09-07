@@ -9,6 +9,7 @@ require (
 	github.com/google/go-tpm-tools v0.4.9
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/ne-bknn/nailed/enroll v0.0.0
+	github.com/ne-bknn/nailed/linux v0.0.0
 	github.com/openbao/openbao/api/v2 v2.6.0
 	github.com/testcontainers/testcontainers-go v0.44.0
 	golang.org/x/crypto v0.55.0
@@ -33,6 +34,7 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/ebitengine/purego v0.11.0-alpha.6.0.20260707033313-5f49e7c49322 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
+	github.com/foxboron/go-tpm-keyfiles v0.0.0-20260427185012-515ba073c4c1 // indirect
 	github.com/fxamacker/cbor/v2 v2.9.3 // indirect
 	github.com/go-logr/logr v1.4.3 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
@@ -90,3 +92,5 @@ require (
 )
 
 replace github.com/ne-bknn/nailed/enroll => ../enroll
+
+replace github.com/ne-bknn/nailed/linux => ../linux
