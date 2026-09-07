@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -566,8 +567,9 @@ func baoSerial(n *big.Int) string {
 	return strings.Join(parts, ":")
 }
 
-func keyEqual(a, b any) bool {
-	eq, ok := a.(interface{ Equal(any) bool })
+// keyEqual compares public keys through the crypto Equal contract.
+func keyEqual(a, b crypto.PublicKey) bool {
+	eq, ok := a.(interface{ Equal(crypto.PublicKey) bool })
 	return ok && eq.Equal(b)
 }
 
@@ -674,22 +676,20 @@ func startEnv(t *testing.T, ctx context.Context) *env {
 		t.Fatalf("truststore: %v", err)
 	}
 
-	deps := func(validator service.StubChallengeValidator, stub bool) app.Deps {
-		d := app.Deps{Pool: pool, CA: gw, Verifier: verifier, TrustStore: store}
-		if stub {
-			d.Validator = validator
-		}
-		return d
-	}
+	// A nil Validator selects the strict service.Attestation (as cmd/ra
+	// does under RA_ATTESTATION=strict); the stub app passes the stub.
+	strictDeps := app.Deps{Pool: pool, CA: gw, Verifier: verifier, TrustStore: store}
+	stubDeps := strictDeps
+	stubDeps.Validator = service.StubChallengeValidator{}
 	e.strict = newServer(t, func(url string) http.Handler {
 		return app.New(app.Config{
 			ExternalURL: url, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID, AppleAppID: appleAppID,
-		}, deps(service.StubChallengeValidator{}, false)).Handler()
+		}, strictDeps).Handler()
 	})
 	e.stub = newServer(t, func(url string) http.Handler {
 		return app.New(app.Config{
 			ExternalURL: url, OIDCIssuer: e.idp.issuer(), OIDCClientID: clientID,
-		}, deps(service.StubChallengeValidator{}, true)).Handler()
+		}, stubDeps).Handler()
 	})
 	return e
 }
