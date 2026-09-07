@@ -6,7 +6,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 go            := env("GO", "go")
-golangci_lint := env("GOLANGCI_LINT", "golangci-lint")
+golangci_lint := env("GOLANGCI_LINT", `command -v golangci-lint 2>/dev/null || echo "$HOME/go/bin/golangci-lint"`)
 modules       := "enroll ra linux windows"
 test_modules  := "enroll ra linux"
 

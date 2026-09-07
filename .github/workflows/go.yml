@@ -67,6 +67,8 @@ jobs:
         include:
           - module: enroll
             targets: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
+          - module: ra
+            targets: "FuzzParseCertID:./internal/ari"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
