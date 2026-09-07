@@ -8,7 +8,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 go            := env("GO", "go")
 golangci_lint := env("GOLANGCI_LINT", `command -v golangci-lint 2>/dev/null || echo "$HOME/go/bin/golangci-lint"`)
 modules       := "enroll ra linux windows"
-test_modules  := "enroll ra linux"
+test_modules  := "enroll ra linux windows"
 
 # Per-module environment: windows is cross-compiled, linux needs cgo for the
 # simulator-backed tests and the c-archive bridge.
@@ -18,6 +18,15 @@ modenv module:
       windows) echo "GOOS=windows GOARCH=amd64 CGO_ENABLED=0" ;; \
       linux)   echo "CGO_ENABLED=1" ;; \
       *)       echo "" ;; \
+    esac
+
+# Test environment: tests execute natively, so windows drops the cross target
+# (its //go:build windows packages are skipped; the build-neutral ones run).
+[private]
+testenv module:
+    @case "{{module}}" in \
+      linux) echo "CGO_ENABLED=1" ;; \
+      *)     echo "" ;; \
     esac
 
 default: build
@@ -63,7 +72,7 @@ vet:
 test-short:
     for m in {{test_modules}}; do \
       echo "== test-short $m"; \
-      ( cd $m && env $(just modenv $m) {{go}} test -short ./... ); \
+      ( cd $m && env $(just testenv $m) {{go}} test -short ./... ); \
     done
 
 # Everything, including testcontainers-backed integration tests.
@@ -73,7 +82,7 @@ test:
 # All tests for one module.
 test-module module *args:
     @echo "== test {{module}}"
-    cd {{module}} && env $(just modenv {{module}}) {{go}} test {{args}} ./...
+    cd {{module}} && env $(just testenv {{module}}) {{go}} test {{args}} ./...
 
 # Run a module's tests inside a host-network container that shares the
 # container-engine socket: use this when the shell cannot reach published

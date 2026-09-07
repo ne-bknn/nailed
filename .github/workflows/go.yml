@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [enroll, ra, linux]
+        module: [enroll, ra, linux, windows]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -69,6 +69,8 @@ jobs:
             targets: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
           - module: ra
             targets: "FuzzParseCertID:./internal/ari"
+          - module: windows
+            targets: "FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

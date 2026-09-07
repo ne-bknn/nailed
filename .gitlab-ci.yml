@@ -65,7 +65,9 @@ workflow:
         GOARCH: amd64
         CGO_ENABLED: "0"
 
-# Modules whose tests run on Linux (windows has none that can).
+# Modules whose tests run on Linux. windows' //go:build windows packages are
+# skipped by go test on Linux; its build-neutral packages (records, pcpclaim,
+# renewal, thumbprint) still run.
 .go-test-modules:
   parallel:
     matrix:
@@ -73,6 +75,7 @@ workflow:
       - MODULE: ra
       - MODULE: linux
         CGO_ENABLED: "1"
+      - MODULE: windows
 
 # Runs the repo's own .golangci.yml (at the repo root; found by walking up
 # from $MODULE) with the centrally pinned golangci-lint.
@@ -131,6 +134,8 @@ go:fuzz:
         FUZZ_TARGETS: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
       - MODULE: ra
         FUZZ_TARGETS: "FuzzParseCertID:./internal/ari"
+      - MODULE: windows
+        FUZZ_TARGETS: "FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim"
   rules:
     - if: $FUZZ_TARGETS == null || $FUZZ_TARGETS == ""
       when: never
