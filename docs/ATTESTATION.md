@@ -52,8 +52,12 @@ RA verification (WebAuthn §8.3 verification procedure + draft §5):
 `certInfo.magic == TPM_GENERATED_VALUE`, `type == TPM_ST_ATTEST_CERTIFY`,
 `extraData == SHA-256(keyAuthorization)`, `attested.name == Name(pubArea)`,
 `sig` verifies over `certInfo` under the AK public key, `pubArea.objectAttributes`
-has `fixedTPM | fixedParent | sensitiveDataOrigin` and is a signing key, and
-the AK identity matches the order identifier (§2). The attested public key
+has `fixedTPM | fixedParent | sensitiveDataOrigin | sign` and not `restricted`
+(`decrypt` may be set: the Linux leaf key comes from go-tpm-keyfiles'
+loadable-key template, which sets `sign | decrypt`), and the AK identity
+matches the order identifier (§2). The AK itself must be
+`fixedTPM | fixedParent | sensitiveDataOrigin | restricted | sign` without
+`decrypt` (§3). The attested public key
 (from `pubArea`) is recorded as SPKI DER; at finalize the CSR key must equal
 it byte for byte.
 
@@ -127,7 +131,7 @@ POST /portal/devices/tpm/register
   "ak_pub":  "<base64url TPMT_PUBLIC>" }     # restricted signing key, fixedTPM|fixedParent|sensitiveDataOrigin
 → 200
 { "registration_id": "...",
-  "credential_blob":  "<base64url TPM2B_ID_OBJECT>",        # exactly as go-tpm credactivation.Generate returns (size prefix included)
+  "credential_blob":  "<base64url TPM2B_ID_OBJECT>",        # exactly as go-tpm credactivation.Generate returns: 2-byte size prefix included
   "encrypted_secret": "<base64url TPM2B_ENCRYPTED_SECRET>",
   "expires": "<RFC 3339>" }                                 # ~5 minutes
 
