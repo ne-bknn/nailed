@@ -3,6 +3,8 @@
 package app
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
 	"github.com/ne-bknn/nailed/ra/internal/controller/acmeapi"
+	"github.com/ne-bknn/nailed/ra/internal/controller/crlapi"
 	"github.com/ne-bknn/nailed/ra/internal/controller/portalapi"
 	"github.com/ne-bknn/nailed/ra/internal/port"
 	"github.com/ne-bknn/nailed/ra/internal/service"
@@ -25,6 +28,12 @@ type Config struct {
 	EABTTL       time.Duration
 	NonceTTL     time.Duration
 	OrderTTL     time.Duration
+	// CRLRefresh / CRLCachePath configure the CRL cache (docs/ATTESTATION.md
+	// §5); an empty path disables disk caching. ARIExplanationURL is the
+	// optional RFC 9773 explanationURL.
+	CRLRefresh        time.Duration
+	CRLCachePath      string
+	ARIExplanationURL string
 }
 
 // Deps are the outbound adapters the app runs on.
@@ -36,9 +45,11 @@ type Deps struct {
 	Now       func() time.Time
 }
 
-// App is the composed RA: one mux carrying the ACME and portal routes.
+// App is the composed RA: one mux carrying the ACME, portal and CRL routes,
+// plus the CRL refresh loop (Run).
 type App struct {
 	mux *http.ServeMux
+	crl *service.CRL
 }
 
 // Defaults for zero Config durations. The EAB and nonce windows are short by
@@ -62,6 +73,9 @@ func New(cfg Config, deps Deps) *App {
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
+	}
+	if cfg.CRLRefresh == 0 {
+		cfg.CRLRefresh = service.DefaultCRLRefresh
 	}
 
 	repos := postgres.NewRepos(deps.Pool)
@@ -93,14 +107,18 @@ func New(cfg Config, deps Deps) *App {
 		OrderTTL:   cfg.OrderTTL,
 		Now:        deps.Now,
 	}
+	lc := newLifecycle(cfg, deps, repos)
 
 	mux := http.NewServeMux()
 	(&acmeapi.Handler{
-		ACME:        acmeSvc,
-		Binding:     binding,
-		Enroll:      enroll,
-		CA:          deps.CA,
-		ExternalURL: cfg.ExternalURL,
+		ACME:              acmeSvc,
+		Binding:           binding,
+		Enroll:            enroll,
+		CA:                deps.CA,
+		ExternalURL:       cfg.ExternalURL,
+		Revoke:            lc.revocation,
+		ARI:               lc.renewal,
+		ARIExplanationURL: cfg.ARIExplanationURL,
 	}).Register(mux)
 	(&portalapi.Handler{
 		Verifier:     deps.Verifier,
@@ -108,10 +126,60 @@ func New(cfg Config, deps Deps) *App {
 		ExternalURL:  cfg.ExternalURL,
 		OIDCIssuer:   cfg.OIDCIssuer,
 		OIDCClientID: cfg.OIDCClientID,
+		Certificates: lc.certificates,
+		Revoke:       lc.revocation,
 	}).Register(mux)
+	(&crlapi.Handler{CRL: lc.crl, MaxAge: cfg.CRLRefresh, Now: deps.Now}).Register(mux)
 
-	return &App{mux: mux}
+	return &App{mux: mux, crl: lc.crl}
+}
+
+// lifecycle is the Phase 3 service set (docs/ATTESTATION.md §5).
+type lifecycle struct {
+	crl          *service.CRL
+	revocation   *service.Revocation
+	renewal      *service.RenewalInfo
+	certificates *service.Certificates
+}
+
+// newLifecycle wires the CRL cache (loading the last-good copy from disk so
+// the CRLDP serves before the first CA fetch), revocation (which kicks the
+// cache), ARI and "my certificates".
+func newLifecycle(cfg Config, deps Deps, repos *postgres.Repos) lifecycle {
+	crl := &service.CRL{
+		CA:        deps.CA,
+		Refresh:   cfg.CRLRefresh,
+		CachePath: cfg.CRLCachePath,
+		Now:       deps.Now,
+	}
+	if err := crl.LoadCache(); err != nil {
+		slog.Warn("crl cache not loaded; serving after the first CA fetch", "path", cfg.CRLCachePath, "err", err)
+	}
+	return lifecycle{
+		crl: crl,
+		revocation: &service.Revocation{
+			Certs:        repos.Certificates,
+			Accounts:     repos.Accounts,
+			DeviceOwners: repos.Certificates,
+			CA:           deps.CA,
+			Now:          deps.Now,
+			OnRevoked:    crl.Kick,
+		},
+		renewal:      &service.RenewalInfo{Certs: repos.Certificates, Now: deps.Now},
+		certificates: &service.Certificates{Certs: repos.Certificates},
+	}
 }
 
 // Handler returns the composed HTTP handler.
 func (a *App) Handler() http.Handler { return a.mux }
+
+// Run drives the background work — the CRL refresh loop — until ctx is
+// done; cmd/ra runs it in a goroutine, tests call RefreshCRL instead.
+func (a *App) Run(ctx context.Context) error {
+	return a.crl.Run(ctx)
+}
+
+// RefreshCRL fetches the CRL from the CA once (the loop's single step).
+func (a *App) RefreshCRL(ctx context.Context) error {
+	return a.crl.RefreshNow(ctx)
+}

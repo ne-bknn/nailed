@@ -5,7 +5,9 @@ package config
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"time"
 )
 
 // Config is everything the RA needs at startup. Empty PostgresDSN or
@@ -22,7 +24,27 @@ type Config struct {
 	PostgresDSN string
 	OpenBao     OpenBao
 	OIDC        OIDC
+	CRL         CRL
+	// ARIExplanationURL is the optional RFC 9773 explanationURL served with
+	// renewal information (RA_ARI_EXPLANATION_URL).
+	ARIExplanationURL string
 }
+
+// CRL is the CRL distribution cache (docs/ATTESTATION.md §5, §6).
+type CRL struct {
+	// Refresh is the CA poll interval (RA_CRL_REFRESH, default 10m).
+	Refresh time.Duration
+	// CachePath holds the last-good DER CRL across restarts
+	// (RA_CRL_CACHE_PATH, default /var/lib/nailed-ra/crl.der; set to the
+	// empty string to disable disk caching).
+	CachePath string
+}
+
+// CRL defaults.
+const (
+	DefaultCRLRefresh   = 10 * time.Minute
+	DefaultCRLCachePath = "/var/lib/nailed-ra/crl.der"
+)
 
 // OIDC is the relying-party configuration for ID-token verification.
 type OIDC struct {
@@ -60,7 +82,16 @@ func FromEnv() (Config, error) {
 			SecretID: os.Getenv("RA_OPENBAO_SECRET_ID"),
 			Token:    os.Getenv("RA_OPENBAO_TOKEN"),
 		},
+		CRL: CRL{
+			CachePath: envOrPresent("RA_CRL_CACHE_PATH", DefaultCRLCachePath),
+		},
+		ARIExplanationURL: os.Getenv("RA_ARI_EXPLANATION_URL"),
 	}
+	refresh, err := envDuration("RA_CRL_REFRESH", DefaultCRLRefresh)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CRL.Refresh = refresh
 	if cfg.OpenBao.Addr != "" {
 		hasAppRole := cfg.OpenBao.RoleID != "" && cfg.OpenBao.SecretID != ""
 		if !hasAppRole && cfg.OpenBao.Token == "" {
@@ -76,4 +107,30 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envOrPresent is envOr where an explicitly empty value is kept: setting the
+// variable to "" disables the feature instead of selecting the default.
+func envOrPresent(key, fallback string) string {
+	if v, ok := os.LookupEnv(key); ok {
+		return v
+	}
+	return fallback
+}
+
+// envDuration parses a Go duration ("10m", "1h30m"); unset or empty means
+// fallback, a non-positive value is an error.
+func envDuration(key string, fallback time.Duration) (time.Duration, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s: %w", key, err)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("config: %s must be positive, got %s", key, d)
+	}
+	return d, nil
 }

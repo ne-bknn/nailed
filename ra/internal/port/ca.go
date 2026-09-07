@@ -4,8 +4,14 @@ package port
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrAlreadyRevoked may be returned by CAGateway.Revoke when the CA already
+// holds the serial as revoked. RevocationService treats it as success and
+// still marks the index, so a partial earlier revocation converges.
+var ErrAlreadyRevoked = errors.New("certificate already revoked at the CA")
 
 // SignRequest is a fully-derived issuance request. PolicyService produces it
 // from the verified identity + tier; the gateway adds nothing. The CA role is

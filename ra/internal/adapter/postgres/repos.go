@@ -355,40 +355,26 @@ func (r ChallengeRepo) Update(ctx context.Context, c domain.Challenge) error {
 // stays NULL while Phase 1 issues without a Device.
 type CertificateRepo struct{ pool *pgxpool.Pool }
 
-// Create inserts the index record; an empty DeviceID is stored as NULL.
+// Create inserts the index record; empty DeviceID/AccountID/ARICertID and a
+// zero NotBefore are stored as NULL, a zero IssuedAt as now().
 func (r CertificateRepo) Create(ctx context.Context, c domain.Certificate) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO certificates
-		   (serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason)
-		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9)`,
+		   (serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason,
+		    account_id, not_before, issued_at, ari_cert_id, revocation_reason_code)
+		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9,
+		         NULLIF($10, ''), $11, COALESCE($12, now()), NULLIF($13, ''), $14)`,
 		c.Serial, c.Subject, string(c.Tier), c.PolicyOID, c.DeviceID, c.NotAfter,
-		string(c.Status), c.RevokedAt, c.RevocationReason)
+		string(c.Status), c.RevokedAt, c.RevocationReason,
+		c.AccountID, nullTime(c.NotBefore), nullTime(c.IssuedAt), c.ARICertID, nullReason(c))
 	if err != nil {
 		return fmt.Errorf("certificate create: %w", err)
 	}
 	return nil
 }
 
-// Get reads the record by serial; a NULL device_id maps to "".
+// Get reads the record by serial; NULL columns map to zero values
+// (scanCertificate in repos_lifecycle.go).
 func (r CertificateRepo) Get(ctx context.Context, serial string) (domain.Certificate, error) {
-	var c domain.Certificate
-	var tier, status string
-	var deviceID *string
-	err := r.pool.QueryRow(ctx,
-		`SELECT serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason
-		 FROM certificates WHERE serial = $1`, serial).
-		Scan(&c.Serial, &c.Subject, &tier, &c.PolicyOID, &deviceID, &c.NotAfter,
-			&status, &c.RevokedAt, &c.RevocationReason)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.Certificate{}, port.NotFoundError{Entity: "certificate"}
-	}
-	if err != nil {
-		return domain.Certificate{}, fmt.Errorf("certificate get: %w", err)
-	}
-	if deviceID != nil {
-		c.DeviceID = *deviceID
-	}
-	c.Tier = domain.Tier(tier)
-	c.Status = domain.CertStatus(status)
-	return c, nil
+	return r.getBy(ctx, "serial", serial)
 }

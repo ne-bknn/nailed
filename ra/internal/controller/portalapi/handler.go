@@ -26,12 +26,19 @@ type Handler struct {
 	// bootstrap the login flow from the RA URL alone.
 	OIDCIssuer   string
 	OIDCClientID string
+	// Certificates and Revoke back "my certificates" and the revoke routes
+	// (Phase 3, certificates.go).
+	Certificates *service.Certificates
+	Revoke       *service.Revocation
 }
 
 // Register mounts the portal routes.
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /portal/config", h.config)
 	mux.HandleFunc("POST /portal/eab", h.mintEAB)
+	mux.HandleFunc("GET /portal/certificates", h.listCertificates)
+	mux.HandleFunc("POST /portal/certificates/{serial}/revoke", h.revokeCertificate)
+	mux.HandleFunc("POST /portal/devices/{id}/revoke", h.revokeDevice)
 }
 
 // config tells agents where to log in. Public by design — it carries only

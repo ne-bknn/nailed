@@ -222,3 +222,17 @@ func (s *ACME) Challenge(
 	}
 	return ch, authz, nil
 }
+
+// Deactivate is the client-initiated account deactivation (RFC 8555 §7.3.6).
+// Terminal: the JWS prologue rejects every later request from the account,
+// and a new enrollment needs a fresh EAB (docs/ATTESTATION.md §5).
+func (s *ACME) Deactivate(ctx context.Context, acc domain.Account) (domain.Account, error) {
+	if !acc.Active() {
+		return acc, nil
+	}
+	if err := s.Accounts.UpdateStatus(ctx, acc.ID, domain.AccountDeactivated); err != nil {
+		return domain.Account{}, err
+	}
+	acc.Status = domain.AccountDeactivated
+	return acc, nil
+}

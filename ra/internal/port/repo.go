@@ -39,6 +39,9 @@ type AccountRepo interface {
 	// GetByThumbprint resolves the RFC 7638 thumbprint to an account, for
 	// deduplicating newAccount on the same key.
 	GetByThumbprint(ctx context.Context, thumbprint string) (domain.Account, error)
+	// UpdateStatus persists a status change (deactivation by the client,
+	// RFC 8555 §7.3.6; revocation by the RA); NotFoundError if unknown.
+	UpdateStatus(ctx context.Context, id string, status domain.AccountStatus) error
 }
 
 // OrderRepo stores ACME orders.
@@ -86,6 +89,17 @@ type CertificateRepo interface {
 	Create(ctx context.Context, c domain.Certificate) error
 	// Get returns the index record by the CA-formatted serial.
 	Get(ctx context.Context, serial string) (domain.Certificate, error)
+	// GetByARICertID returns the record by its RFC 9773 identifier.
+	GetByARICertID(ctx context.Context, id string) (domain.Certificate, error)
+	// ListBySubject returns the subject's certificates, newest first.
+	ListBySubject(ctx context.Context, subject string) ([]domain.Certificate, error)
+	// ListByDevice returns every certificate bound to the device.
+	ListByDevice(ctx context.Context, deviceID string) ([]domain.Certificate, error)
+	// ListByAccount returns every certificate issued to the ACME account.
+	ListByAccount(ctx context.Context, accountID string) ([]domain.Certificate, error)
+	// MarkRevoked records a revocation on the index row; NotFoundError if
+	// the serial is unknown.
+	MarkRevoked(ctx context.Context, serial string, at time.Time, code domain.CRLReason, reason string) error
 }
 
 // NotFoundError is returned by repos when the row does not exist. Defined here

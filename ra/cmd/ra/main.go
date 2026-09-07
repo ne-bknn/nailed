@@ -145,9 +145,12 @@ func mountACME(
 	// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
 	slog.WarnContext(ctx, "STUB challenge validator active: device attestation is NOT verified")
 	a := app.New(app.Config{
-		ExternalURL:  cfg.ExternalURL,
-		OIDCIssuer:   cfg.OIDC.Issuer,
-		OIDCClientID: cfg.OIDC.ClientID,
+		ExternalURL:       cfg.ExternalURL,
+		OIDCIssuer:        cfg.OIDC.Issuer,
+		OIDCClientID:      cfg.OIDC.ClientID,
+		CRLRefresh:        cfg.CRL.Refresh,
+		CRLCachePath:      cfg.CRL.CachePath,
+		ARIExplanationURL: cfg.ARIExplanationURL,
 	}, app.Deps{
 		Pool:      pool,
 		CA:        openbao.New(bao, cfg.OpenBao.Mount),
@@ -156,6 +159,15 @@ func mountACME(
 	})
 	mux.Handle("/acme/", a.Handler())
 	mux.Handle("/portal/", a.Handler())
+	// The CRL distribution point is public and unauthenticated by design
+	// (PLAN.md §2): plain HTTP on the same listener, no JWS, no token.
+	mux.Handle("/crl", a.Handler())
+	mux.Handle("/crl.der", a.Handler())
+	go func() {
+		if err := a.Run(ctx); err != nil {
+			slog.ErrorContext(ctx, "crl refresh loop exited", "err", err)
+		}
+	}()
 	slog.InfoContext(ctx, "acme api enabled", "external_url", cfg.ExternalURL)
 	return nil
 }
