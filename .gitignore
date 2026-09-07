@@ -71,3 +71,9 @@ fastlane/test_output
 *.pem
 *.crt
 build/
+
+# Go / test tooling
+.hegel/
+linux/nailed
+windows/nailed.exe
+*.exe

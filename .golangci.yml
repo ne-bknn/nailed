@@ -1,0 +1,435 @@
+# golangci-lint v2 configuration for every Go module in this repo
+# (enroll/, ra/, linux/, windows/). Run from the module directory — the
+# config is discovered by walking up — or via `make lint` at the root.
+#
+# Philosophy: mechanical gates that do not need judgement (complexity,
+# length, nesting, duplication, formatting, error handling) are hard
+# failures. Style linters that are matters of taste are left out.
+version: "2"
+
+run:
+  timeout: 10m
+  tests: true
+  allow-parallel-runners: true
+
+linters:
+  default: none
+  enable:
+    # --- correctness ---
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - errorlint
+    - errchkjson
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - noctx
+    - contextcheck
+    - fatcontext
+    - containedctx
+    - durationcheck
+    - makezero
+    - asasalint
+    - bidichk
+    - reassign
+    - recvcheck
+    - copyloopvar
+    - exhaustive
+    - gochecksumtype
+    - musttag
+    - gosmopolitan
+    - unparam
+    - wastedassign
+    - nosprintfhostport
+    - canonicalheader
+    - gosec
+    - gocritic
+    - revive
+    # --- mechanical quality gates ---
+    - cyclop
+    - gocognit
+    - gocyclo
+    - funlen
+    - nestif
+    - maintidx
+    - dupl
+    - lll
+    - nakedret
+    - nonamedreturns
+    - interfacebloat
+    - goconst
+    - mnd
+    - godot
+    - godox
+    - misspell
+    - whitespace
+    - dogsled
+    - prealloc
+    - predeclared
+    - unconvert
+    - usestdlibvars
+    - usetesting
+    - intrange
+    - perfsprint
+    - exptostd
+    - mirror
+    - errname
+    - iface
+    - importas
+    - tagliatelle
+    - gochecknoinits
+    - gochecknoglobals
+    - depguard
+    - forbidigo
+    - sloglint
+    - thelper
+    - tparallel
+    - testableexamples
+    - asciicheck
+    - nolintlint
+
+  settings:
+    cyclop:
+      max-complexity: 15
+      package-average: 8
+    gocognit:
+      min-complexity: 20
+    gocyclo:
+      min-complexity: 15
+    funlen:
+      lines: 80
+      statements: 50
+      ignore-comments: true
+    nestif:
+      min-complexity: 5
+    maintidx:
+      under: 20
+    dupl:
+      threshold: 120
+    lll:
+      line-length: 120
+      tab-width: 4
+    nakedret:
+      max-func-lines: 0
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+      ignore-string-values:
+        - "^(GET|POST|PUT|DELETE|HEAD) "
+    mnd:
+      ignored-functions:
+        - "^make$"
+        - "^time\\."
+        - "^os\\.(Chmod|MkdirAll|WriteFile|OpenFile|CreateTemp)$"
+        - "^io\\.LimitReader$"
+        - "^http\\.MaxBytesReader$"
+        - "^strings\\.(SplitN|Repeat)$"
+        - "^rand\\.Read$"
+      ignored-numbers: ["0", "1", "2", "8", "16", "32", "64", "128", "256", "512", "1024"]
+    godot:
+      scope: toplevel
+      capital: true
+    godox:
+      # TODO is allowed (the plan tracks phases); the others mark known breakage.
+      keywords: [FIXME, BUG, XXX, HACK]
+    misspell:
+      locale: US
+    errorlint:
+      errorf: true
+      asserts: true
+      comparison: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    errchkjson:
+      check-error-free-encoding: true
+    revive:
+      severity: error
+      enable-all-rules: false
+      rules:
+        - name: atomic
+        - name: bare-return
+        - name: blank-imports
+        - name: bool-literal-in-expr
+        - name: comment-spacings
+        - name: confusing-naming
+        - name: constant-logical-expr
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T,testing.TB"
+        - name: context-keys-type
+        - name: datarace
+        - name: deep-exit
+        - name: defer
+        - name: dot-imports
+        - name: duplicated-imports
+        - name: early-return
+        - name: empty-block
+        - name: empty-lines
+        - name: error-naming
+        - name: error-return
+        - name: error-strings
+        - name: errorf
+        - name: exported
+          arguments: ["checkPrivateReceivers", "sayRepetitiveInsteadOfStutters"]
+        - name: identical-branches
+        - name: if-return
+        - name: import-shadowing
+        - name: increment-decrement
+        - name: indent-error-flow
+        - name: modifies-parameter
+        - name: modifies-value-receiver
+        - name: optimize-operands-order
+        - name: package-comments
+        - name: range
+        - name: range-val-address
+        - name: range-val-in-closure
+        - name: receiver-naming
+        - name: redefines-builtin-id
+        - name: redundant-import-alias
+        - name: string-of-int
+        - name: struct-tag
+        - name: superfluous-else
+        - name: time-equal
+        - name: time-naming
+        - name: unchecked-type-assertion
+        - name: unconditional-recursion
+        - name: unexported-naming
+        - name: unexported-return
+        - name: unhandled-error
+          arguments: ["fmt.Fprint.*", "fmt.Print.*", "os.Stderr.Write", "os.Stdout.Write", "w.Write"]
+        - name: unnecessary-stmt
+        - name: unreachable-code
+        - name: unused-parameter
+        - name: unused-receiver
+        - name: use-any
+        - name: useless-break
+        - name: var-declaration
+        - name: var-naming
+        - name: waitgroup-by-value
+    gocritic:
+      enabled-tags: [diagnostic, style, performance, experimental, opinionated]
+      disabled-checks:
+        - hugeParam        # crypto structs are passed by value on purpose in places
+        - unnamedResult
+        - whyNoLint
+        - importShadow     # covered by revive import-shadowing
+        - paramTypeCombine
+        - ptrToRefParam
+        - sloppyReassign   # fights govet shadow on `if err = f(); err != nil` with a reused err
+      settings:
+        captLocal:
+          paramsOnly: false
+        elseif:
+          skipBalanced: true
+        underef:
+          skipRecvDeref: false
+    gosec:
+      severity: medium
+      confidence: medium
+      excludes:
+        - G115  # int conversions: flagged case by case by govet/unconvert; too noisy on wire code
+      config:
+        G306: "0600"
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+      settings:
+        shadow:
+          # Non-strict: report only when the shadowed variable is used again
+          # after the inner scope, which is the dangerous case.
+          strict: false
+    staticcheck:
+      checks: ["all", "-ST1000", "-ST1003"]
+      dot-import-whitelist: []
+      initialisms: ["ACME", "ACL", "API", "ASCII", "CA", "CBOR", "CN", "CPU", "CRL", "CSR", "CSS", "DER", "DNS", "EAB", "EK", "AK", "EOF", "GUID", "HTML", "HTTP", "HTTPS", "ID", "IP", "JSON", "JWK", "JWS", "OID", "OIDC", "PEM", "PIN", "PKCS", "QPS", "RA", "RAM", "RPC", "SLA", "SMTP", "SNI", "SPKI", "SQL", "SRK", "SSH", "SSO", "TCP", "TLS", "TPM", "TTL", "UDP", "UI", "UID", "UUID", "URI", "URL", "UTF8", "VM", "XML", "XMPP", "XSRF", "XSS"]
+    sloglint:
+      no-mixed-args: true
+      kv-only: true
+      attr-only: false
+      no-global: ""
+      context: "scope"
+      static-msg: true
+      key-naming-case: snake
+    tagliatelle:
+      case:
+        rules:
+          json: snake
+          yaml: snake
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: "io/ioutil"
+              desc: "deprecated: use io and os"
+            - pkg: "math/rand$"
+              desc: "use crypto/rand for anything security-relevant, math/rand/v2 otherwise"
+            - pkg: "github.com/pkg/errors"
+              desc: "use the standard errors package with %w"
+            - pkg: "golang.org/x/net/context"
+              desc: "use the standard context package"
+            - pkg: "github.com/golang-jwt/jwt"
+              desc: "go-jose/v4 is the JOSE library in this repo"
+            - pkg: "github.com/stretchr/testify"
+              desc: "assert with the standard library; property tests use hegel"
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: '^fmt\.Print(ln|f)?$'
+          msg: "no ad-hoc stdout output outside cmd/ packages; use slog or return values"
+        - pattern: '^print(ln)?$'
+        - pattern: '^os\.Exit$'
+          msg: "return errors to main instead of exiting deep in the call stack"
+        - pattern: '^panic$'
+          msg: "return an error; panics are reserved for programmer errors in init paths"
+    importas:
+      no-unaliased: false
+      alias:
+        - pkg: github.com/openbao/openbao/api/v2
+          alias: api
+    iface:
+      # `unused` is per-package and misfires on the port/ interfaces, which
+      # exist precisely to be implemented and used elsewhere.
+      enable: [identical, opaque]
+    interfacebloat:
+      max: 10
+    nonamedreturns:
+      report-error-in-defer: false
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+    perfsprint:
+      strconcat: false
+    usetesting:
+      os-temp-dir: true
+    thelper:
+      test:
+        first: true
+        name: true
+        begin: true
+    unparam:
+      check-exported: false
+
+  exclusions:
+    generated: lax
+    # Rules for other modules are always "unused" in a per-module run.
+    warn-unused: false
+    rules:
+      # Tests: allow long, repetitive, literal-heavy bodies and output.
+      - path: '(.+)_test\.go'
+        linters:
+          - funlen
+          - gocognit
+          - cyclop
+          - gocyclo
+          - maintidx
+          - dupl
+          - mnd
+          - goconst
+          - gochecknoglobals
+          - lll
+          - forbidigo
+          - nestif
+          - contextcheck
+          - noctx
+          - bodyclose
+          - errchkjson
+      - path: '(.+)_test\.go'
+        linters: [gosec]
+        text: "G(101|104|306|402|404)"
+      - path: '(.+)_test\.go'
+        linters: [revive]
+        text: "(unhandled-error|unchecked-type-assertion|deep-exit)"
+      # Test helpers (testutil) share test relaxations.
+      - path: 'internal/testutil/'
+        linters: [gosec, forbidigo, mnd, goconst, gochecknoglobals, lll, funlen]
+      - path: 'internal/testutil/'
+        linters: [revive]
+        text: "unchecked-type-assertion"
+      # CLIs write to stdout/stderr and exit by design.
+      - path: '(^|/)cmd/'
+        linters: [forbidigo, gochecknoglobals]
+      - path: '(^|/)cmd/'
+        linters: [revive]
+        text: "(deep-exit|unhandled-error)"
+      # cgo bridge: exported C symbols are snake_case, globals are the design.
+      - path: 'linux/bridge/'
+        linters: [gochecknoglobals, revive, staticcheck]
+        text: "(var-naming|ST1003|underscore|snake)"
+      - path: 'linux/bridge/'
+        linters: [gochecknoglobals]
+      # cgo lowers `import "C"` to a synthetic `import _ "unsafe"`, which
+      # dupImport confuses with the explicit unsafe import the bridge needs.
+      - path: 'linux/bridge/'
+        linters: [gocritic]
+        text: "dupImport"
+      # Windows syscall bindings: lazy procs must be package globals; unsafe
+      # pointer arithmetic is the whole point.
+      - path: 'windows/internal/cngstore/'
+        linters: [gochecknoglobals, gosec]
+        text: "(G103|gochecknoglobals)"
+      - path: 'windows/internal/cngstore/'
+        linters: [gochecknoglobals]
+      # Domain state-machine tables are read-only lookup maps.
+      - path: 'ra/internal/domain/'
+        linters: [gochecknoglobals]
+      # Sentinel errors are conventional package globals.
+      - linters: [gochecknoglobals]
+        text: "^(Err[A-Z]|err[A-Z])"
+        source: "= errors\\.New\\("
+      - linters: [gochecknoglobals]
+        source: "^var (Err[A-Z]\\w* *= *errors\\.New|errs? *= )"
+      # Embedded file systems and regexps compiled once.
+      - linters: [gochecknoglobals]
+        source: "(embed\\.FS|regexp\\.MustCompile|sync\\.Once)"
+      # Postgres repos: pgx rows are closed by the loop; rowserrcheck's
+      # heuristic misses Collect* helpers.
+      - path: 'ra/internal/adapter/postgres/'
+        linters: [rowserrcheck]
+      # ACME (RFC 8555) and WebAuthn wire formats are camelCase by spec.
+      - path: '(^|/)(acmeapi|attobj)/'
+        linters: [tagliatelle]
+      - path: 'enroll/acme'
+        linters: [tagliatelle]
+    paths:
+      - 'pkcs11/vendor'
+      - 'linux/build'
+      - 'third_party'
+
+  # Fail the run on any issue; no severity downgrade.
+  # (issues.max-* below make the full list visible.)
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+    - gci
+  settings:
+    gofumpt:
+      extra:
+        group-params: true
+    goimports:
+      local-prefixes: [github.com/ne-bknn/nailed]
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/ne-bknn/nailed)
+      custom-order: true
+  exclusions:
+    generated: lax
+    paths:
+      - 'pkcs11/vendor'
+      - 'linux/build'
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+  uniq-by-line: false
