@@ -18,7 +18,7 @@ import (
 
 	"github.com/ne-bknn/nailed/enroll/attobj"
 	"github.com/ne-bknn/nailed/linux/internal/tpmkey"
-	"github.com/ne-bknn/nailed/linux/internal/tpmkey/tpmtest"
+	"github.com/ne-bknn/nailed/linux/tpmtest"
 )
 
 func TestCreateAKAttributes(t *testing.T) {

@@ -180,7 +180,7 @@ Tests: `CGO_ENABLED=1 go test ./...` runs everything against the software TPM
 certificates of both kinds, `credactivation.Generate` → `ActivateCredential`
 round trips, a `Certify` property with a WebAuthn-style verifier and bit-flip
 rejection, the store model, and `Manager.Attest` verified the way the RA will.
-`internal/tpmkey/tpmtest` provisions a simulator with a vendor-style EK
+`tpmtest` (exported, test-only) provisions a simulator with a vendor-style EK
 certificate so end-to-end tests can drive the registration against an RA.
 
 ## To-do / roadmap

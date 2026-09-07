@@ -1,6 +1,10 @@
 // Package tpmtest backs a tpmkey.Opener with the software TPM simulator so
-// the identity, tpmkey and CLI tests run without hardware. Test-only: it
-// pulls in go-tpm-tools, which never reaches the shipped binaries.
+// the identity, tpmkey and CLI tests run without hardware, and plays the TPM
+// vendor (EK certificate provisioning) for tests that register a device with
+// an RA. It is exported so the cross-module end-to-end test in the ra module
+// can drive the real Linux client code against the RA; it stays test-only
+// (it pulls in go-tpm-tools, which never reaches the shipped binaries) and
+// has no production importer.
 package tpmtest
 
 import (
@@ -10,6 +14,15 @@ import (
 	"github.com/google/go-tpm/tpm2/transport"
 
 	"github.com/ne-bknn/nailed/linux/internal/tpmkey"
+)
+
+// The EK template kinds, re-exported so callers outside the linux module
+// (which cannot name the internal tpmkey.EKKind type) can still pick one.
+const (
+	// EKRSA is the RSA-2048 EK (certificate at NV 0x01C00002).
+	EKRSA = tpmkey.EKRSA
+	// EKECC is the ECC NIST P-256 EK (certificate at NV 0x01C0000A).
+	EKECC = tpmkey.EKECC
 )
 
 // nopCloser keeps the shared simulator alive across the per-call opens that

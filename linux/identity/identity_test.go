@@ -24,7 +24,7 @@ import (
 	"github.com/ne-bknn/nailed/enroll/attobj"
 	"github.com/ne-bknn/nailed/linux/identity"
 	"github.com/ne-bknn/nailed/linux/internal/tpmkey"
-	"github.com/ne-bknn/nailed/linux/internal/tpmkey/tpmtest"
+	"github.com/ne-bknn/nailed/linux/tpmtest"
 )
 
 // newManager returns a Manager backed by a fresh software TPM and a temp
