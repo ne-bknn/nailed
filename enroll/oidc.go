@@ -13,6 +13,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,10 @@ import (
 	"strings"
 	"time"
 )
+
+// defaultHTTPTimeout bounds discovery and token-exchange requests when the
+// caller does not supply an HTTPClient.
+const defaultHTTPTimeout = 30 * time.Second
 
 // LoginConfig parameterizes the browser login.
 type LoginConfig struct {
@@ -42,6 +47,31 @@ type discoveryDoc struct {
 	TokenEndpoint         string `json:"token_endpoint"`
 }
 
+// pkceParams is the PKCE verifier/challenge pair plus the CSRF state for one
+// login attempt.
+type pkceParams struct {
+	verifier  string
+	challenge string
+	state     string
+}
+
+func newPKCEParams() (pkceParams, error) {
+	verifier, err := randomToken(32)
+	if err != nil {
+		return pkceParams{}, err
+	}
+	state, err := randomToken(16)
+	if err != nil {
+		return pkceParams{}, err
+	}
+	sum := sha256.Sum256([]byte(verifier))
+	return pkceParams{
+		verifier:  verifier,
+		challenge: base64.RawURLEncoding.EncodeToString(sum[:]),
+		state:     state,
+	}, nil
+}
+
 // Login runs the auth-code + PKCE flow and returns the raw ID token.
 func Login(ctx context.Context, cfg LoginConfig) (string, error) {
 	out := cfg.Out
@@ -50,7 +80,7 @@ func Login(ctx context.Context, cfg LoginConfig) (string, error) {
 	}
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Second}
+		client = &http.Client{Timeout: defaultHTTPTimeout}
 	}
 
 	doc, err := discover(ctx, client, cfg.Issuer)
@@ -58,82 +88,22 @@ func Login(ctx context.Context, cfg LoginConfig) (string, error) {
 		return "", err
 	}
 
-	verifier, err := randomToken(32)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256([]byte(verifier))
-	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
-	state, err := randomToken(16)
+	pkce, err := newPKCEParams()
 	if err != nil {
 		return "", err
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	lc, err := newLoopbackCallback(ctx, pkce.state)
 	if err != nil {
-		return "", fmt.Errorf("enroll: loopback listener: %w", err)
+		return "", err
 	}
-	defer ln.Close()
-	redirectURI := fmt.Sprintf("http://%s/callback", ln.Addr().String())
+	defer lc.Close()
 
-	type callback struct {
-		code string
-		err  error
-	}
-	results := make(chan callback, 1)
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/callback" {
-			http.NotFound(w, r)
-			return
-		}
-		q := r.URL.Query()
-		res := callback{code: q.Get("code")}
-		switch {
-		case q.Get("state") != state:
-			res.err = fmt.Errorf("enroll: state mismatch in callback")
-		case q.Get("error") != "":
-			res.err = fmt.Errorf("enroll: idp returned %q: %s", q.Get("error"), q.Get("error_description"))
-		case res.code == "":
-			res.err = fmt.Errorf("enroll: callback without code")
-		}
-		if res.err != nil {
-			http.Error(w, res.err.Error(), http.StatusBadRequest)
-		} else {
-			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprint(w, "<html><body>Login complete — you can close this tab and return to the terminal.</body></html>")
-		}
-		select {
-		case results <- res:
-		default:
-		}
-	})}
-	go srv.Serve(ln)
-	defer srv.Close()
+	handOffToBrowser(ctx, cfg, out, buildAuthURL(doc, cfg, pkce, lc.redirectURI))
 
-	authURL := doc.AuthorizationEndpoint + "?" + url.Values{
-		"response_type":         {"code"},
-		"client_id":             {cfg.ClientID},
-		"redirect_uri":          {redirectURI},
-		"scope":                 {"openid email"},
-		"state":                 {state},
-		"code_challenge":        {challenge},
-		"code_challenge_method": {"S256"},
-	}.Encode()
-
-	fmt.Fprintf(out, "Open the following URL to log in (a browser should open automatically):\n\n  %s\n\n", authURL)
-	open := cfg.OpenURL
-	if open == nil {
-		open = openBrowser
-	}
-	if err := open(authURL); err != nil {
-		fmt.Fprintf(out, "could not open a browser (%v) — use the URL above\n", err)
-	}
-
-	var cb callback
-	select {
-	case cb = <-results:
-	case <-ctx.Done():
-		return "", fmt.Errorf("enroll: waiting for login: %w", ctx.Err())
+	cb, err := lc.wait(ctx)
+	if err != nil {
+		return "", err
 	}
 	if cb.err != nil {
 		return "", cb.err
@@ -142,15 +112,124 @@ func Login(ctx context.Context, cfg LoginConfig) (string, error) {
 	return exchangeCode(ctx, client, doc.TokenEndpoint, url.Values{
 		"grant_type":    {"authorization_code"},
 		"code":          {cb.code},
-		"redirect_uri":  {redirectURI},
+		"redirect_uri":  {lc.redirectURI},
 		"client_id":     {cfg.ClientID},
-		"code_verifier": {verifier},
+		"code_verifier": {pkce.verifier},
 	})
+}
+
+// callbackResult carries the outcome of the loopback redirect: either an
+// authorization code or an error explaining why one never arrived.
+type callbackResult struct {
+	code string
+	err  error
+}
+
+// loopbackCallback is the RFC 8252 loopback redirect listener: it serves a
+// single /callback request, validates state, and delivers the result.
+type loopbackCallback struct {
+	srv         *http.Server
+	redirectURI string
+	results     chan callbackResult
+}
+
+// newLoopbackCallback binds an ephemeral localhost listener and starts
+// serving the OAuth redirect callback in the background.
+func newLoopbackCallback(ctx context.Context, state string) (*loopbackCallback, error) {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("enroll: loopback listener: %w", err)
+	}
+
+	results := make(chan callbackResult, 1)
+	srv := &http.Server{Handler: callbackHandler(state, results)}
+	go func() { _ = srv.Serve(ln) }()
+
+	return &loopbackCallback{
+		srv:         srv,
+		redirectURI: fmt.Sprintf("http://%s/callback", ln.Addr().String()),
+		results:     results,
+	}, nil
+}
+
+// Close shuts down the loopback server. The error is uninteresting: the
+// login has already succeeded or failed by the time this runs.
+func (lc *loopbackCallback) Close() { _ = lc.srv.Close() }
+
+// wait blocks until the browser completes the redirect, or ctx is done.
+func (lc *loopbackCallback) wait(ctx context.Context) (callbackResult, error) {
+	select {
+	case cb := <-lc.results:
+		return cb, nil
+	case <-ctx.Done():
+		return callbackResult{}, fmt.Errorf("enroll: waiting for login: %w", ctx.Err())
+	}
+}
+
+// callbackHandler builds the /callback HTTP handler that validates state and
+// hands the result to Login via results.
+func callbackHandler(state string, results chan<- callbackResult) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		res := callbackResult{code: q.Get("code")}
+		switch {
+		case q.Get("state") != state:
+			res.err = errors.New("enroll: state mismatch in callback")
+		case q.Get("error") != "":
+			res.err = fmt.Errorf("enroll: idp returned %q: %s", q.Get("error"), q.Get("error_description"))
+		case res.code == "":
+			res.err = errors.New("enroll: callback without code")
+		}
+		if res.err != nil {
+			http.Error(w, res.err.Error(), http.StatusBadRequest)
+		} else {
+			w.Header().Set("Content-Type", "text/html")
+			const doneMsg = "<html><body>Login complete — you can close this tab " +
+				"and return to the terminal.</body></html>"
+			_, _ = fmt.Fprint(w, doneMsg)
+		}
+		select {
+		case results <- res:
+		default:
+		}
+	}
+}
+
+// buildAuthURL constructs the authorization-endpoint request URL for the
+// PKCE flow.
+func buildAuthURL(doc discoveryDoc, cfg LoginConfig, pkce pkceParams, redirectURI string) string {
+	return doc.AuthorizationEndpoint + "?" + url.Values{
+		"response_type":         {"code"},
+		"client_id":             {cfg.ClientID},
+		"redirect_uri":          {redirectURI},
+		"scope":                 {"openid email"},
+		"state":                 {pkce.state},
+		"code_challenge":        {pkce.challenge},
+		"code_challenge_method": {"S256"},
+	}.Encode()
+}
+
+// handOffToBrowser prints the login URL and opens it in the system browser,
+// falling back to manual copy/paste if that fails.
+func handOffToBrowser(ctx context.Context, cfg LoginConfig, out io.Writer, authURL string) {
+	_, _ = fmt.Fprintf(out, "Open the following URL to log in (a browser should open automatically):\n\n  %s\n\n",
+		authURL)
+	open := cfg.OpenURL
+	if open == nil {
+		open = func(u string) error { return openBrowser(ctx, u) }
+	}
+	if err := open(authURL); err != nil {
+		_, _ = fmt.Fprintf(out, "could not open a browser (%v) — use the URL above\n", err)
+	}
 }
 
 func discover(ctx context.Context, client *http.Client, issuer string) (discoveryDoc, error) {
 	wellKnown := strings.TrimSuffix(issuer, "/") + "/.well-known/openid-configuration"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, wellKnown, http.NoBody)
 	if err != nil {
 		return discoveryDoc{}, err
 	}
@@ -158,7 +237,7 @@ func discover(ctx context.Context, client *http.Client, issuer string) (discover
 	if err != nil {
 		return discoveryDoc{}, fmt.Errorf("enroll: oidc discovery: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return discoveryDoc{}, fmt.Errorf("enroll: oidc discovery: HTTP %d", resp.StatusCode)
 	}
@@ -167,7 +246,7 @@ func discover(ctx context.Context, client *http.Client, issuer string) (discover
 		return discoveryDoc{}, fmt.Errorf("enroll: oidc discovery: %w", err)
 	}
 	if doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" {
-		return discoveryDoc{}, fmt.Errorf("enroll: oidc discovery: incomplete document")
+		return discoveryDoc{}, errors.New("enroll: oidc discovery: incomplete document")
 	}
 	return doc, nil
 }
@@ -182,7 +261,7 @@ func exchangeCode(ctx context.Context, client *http.Client, tokenEndpoint string
 	if err != nil {
 		return "", fmt.Errorf("enroll: token exchange: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("enroll: token exchange: HTTP %d: %s", resp.StatusCode, body)
@@ -194,7 +273,7 @@ func exchangeCode(ctx context.Context, client *http.Client, tokenEndpoint string
 		return "", fmt.Errorf("enroll: token exchange: %w", err)
 	}
 	if tok.IDToken == "" {
-		return "", fmt.Errorf("enroll: token response has no id_token")
+		return "", errors.New("enroll: token response has no id_token")
 	}
 	return tok.IDToken, nil
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/elliptic"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -10,13 +9,14 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/ne-bknn/nailed/linux/identity"
 	"golang.org/x/term"
+
+	"github.com/ne-bknn/nailed/linux/identity"
 )
 
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	fs.Parse(args)
+	_ = fs.Parse(args)
 
 	m, err := openManager()
 	if err != nil {
@@ -40,7 +40,10 @@ func cmdStatus(args []string) error {
 		fmt.Println("Key type:    no-auth (user-presence)")
 	}
 	if st.PublicKey != nil {
-		point := elliptic.Marshal(st.PublicKey.Curve, st.PublicKey.X, st.PublicKey.Y)
+		point, err := st.PublicKey.Bytes()
+		if err != nil {
+			return fmt.Errorf("encode public key: %w", err)
+		}
 		fmt.Printf("Public key:  %s (%s)\n", hex.EncodeToString(point), st.PublicKey.Curve.Params().Name)
 	}
 	if st.HasCertificate {
@@ -56,7 +59,7 @@ func cmdGenerateIdentity(args []string) error {
 	pinFlag := fs.String("pin", "", "set the key PIN inline (insecure; prefer -pin-prompt)")
 	pinPrompt := fs.Bool("pin-prompt", false, "prompt for a PIN; without this (or -pin) the key has no PIN")
 	force := fs.Bool("force", false, "overwrite an existing identity")
-	fs.Parse(args)
+	_ = fs.Parse(args)
 
 	pin, err := pinForGenerate(*pinFlag, *pinPrompt)
 	if err != nil {
@@ -93,7 +96,7 @@ func cmdGenerateCSR(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := loginIfNeeded(m, *pinFlag); err != nil {
+	if err = loginIfNeeded(m, *pinFlag); err != nil {
 		return err
 	}
 
@@ -111,7 +114,7 @@ func cmdImportCertificate(args []string) error {
 	if err != nil {
 		return err
 	}
-	raw, err := os.ReadFile(file)
+	raw, err := os.ReadFile(file) //nolint:gosec // G304: user-supplied path is the point of import-certificate
 	if err != nil {
 		return err
 	}
@@ -134,7 +137,7 @@ func cmdImportCertificate(args []string) error {
 func cmdExportCertificate(args []string) error {
 	fs := flag.NewFlagSet("export-certificate", flag.ExitOnError)
 	out := fs.String("o", "", "write the certificate to FILE instead of stdout")
-	fs.Parse(args)
+	_ = fs.Parse(args)
 
 	m, err := openManager()
 	if err != nil {
@@ -151,7 +154,7 @@ func cmdExportCertificate(args []string) error {
 func cmdDeleteIdentity(args []string) error {
 	fs := flag.NewFlagSet("delete-identity", flag.ExitOnError)
 	force := fs.Bool("force", false, "do not error if no identity exists")
-	fs.Parse(args)
+	_ = fs.Parse(args)
 
 	m, err := openManager()
 	if err != nil {
@@ -164,19 +167,19 @@ func cmdDeleteIdentity(args []string) error {
 	return nil
 }
 
-// --- helpers ---
+// Helpers used by the commands above.
 
 // parseOnePositional parses fs but tolerates flags appearing on either side of a
 // single required positional argument, which the stdlib flag package otherwise
 // rejects (it stops at the first non-flag token). Returns the positional value.
 func parseOnePositional(fs *flag.FlagSet, args []string, missingMsg string) (string, error) {
-	fs.Parse(args)
+	_ = fs.Parse(args)
 	rest := fs.Args()
 	if len(rest) < 1 {
 		return "", errors.New(missingMsg)
 	}
 	val := rest[0]
-	fs.Parse(rest[1:]) // pick up any flags that followed the positional
+	_ = fs.Parse(rest[1:]) // pick up any flags that followed the positional
 	return val, nil
 }
 

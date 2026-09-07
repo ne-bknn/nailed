@@ -53,25 +53,14 @@ func (s *ACME) Account(ctx context.Context, id string) (domain.Account, error) {
 // device-attest-01 challenge per identifier. Orders must carry exactly one
 // hardware-module identifier; permanent-identifier is optional (draft §4,
 // PLAN.md §2).
-func (s *ACME) NewOrder(ctx context.Context, acc domain.Account, identifiers []domain.Identifier) (domain.Order, []domain.Authorization, []domain.Challenge, error) {
+func (s *ACME) NewOrder(
+	ctx context.Context, acc domain.Account, identifiers []domain.Identifier,
+) (domain.Order, []domain.Authorization, []domain.Challenge, error) {
 	if !acc.Active() {
 		return domain.Order{}, nil, nil, errors.New("account is not active")
 	}
-	hardwareModules := 0
-	for _, id := range identifiers {
-		switch id.Type {
-		case domain.IdentifierHardwareModule:
-			hardwareModules++
-		case domain.IdentifierPermanent:
-		default:
-			return domain.Order{}, nil, nil, fmt.Errorf("%w: %q", ErrBadIdentifiers, id.Type)
-		}
-		if id.Value == "" {
-			return domain.Order{}, nil, nil, fmt.Errorf("%w: empty value", ErrBadIdentifiers)
-		}
-	}
-	if hardwareModules != 1 {
-		return domain.Order{}, nil, nil, fmt.Errorf("%w: want exactly one hardware-module identifier", ErrBadIdentifiers)
+	if err := validateIdentifiers(identifiers); err != nil {
+		return domain.Order{}, nil, nil, err
 	}
 
 	now := s.Now()
@@ -94,41 +83,8 @@ func (s *ACME) NewOrder(ctx context.Context, acc domain.Account, identifiers []d
 	var authzs []domain.Authorization
 	var challenges []domain.Challenge
 	for _, ident := range identifiers {
-		authzID, err := rnd.Token()
+		authz, ch, err := s.createAuthz(ctx, order, ident, acc.Thumbprint)
 		if err != nil {
-			return domain.Order{}, nil, nil, err
-		}
-		authz := domain.Authorization{
-			ID:         authzID,
-			OrderID:    order.ID,
-			Identifier: ident,
-			Status:     domain.AuthzPending,
-			ExpiresAt:  order.ExpiresAt,
-		}
-		if err := s.Authzs.Create(ctx, authz); err != nil {
-			return domain.Order{}, nil, nil, err
-		}
-
-		token, err := rnd.Token()
-		if err != nil {
-			return domain.Order{}, nil, nil, err
-		}
-		chalID, err := rnd.Token()
-		if err != nil {
-			return domain.Order{}, nil, nil, err
-		}
-		ch := domain.Challenge{
-			ID:      chalID,
-			AuthzID: authz.ID,
-			Type:    domain.ChallengeDeviceAttest01,
-			Token:   token,
-			// The key authorization doubles as the attestation nonce
-			// (attToBeSigned): token ‖ account-key thumbprint (RFC 8555 §8.1,
-			// PLAN.md §2).
-			KeyAuthorization: token + "." + acc.Thumbprint,
-			Status:           domain.ChallengePending,
-		}
-		if err := s.Challenges.Create(ctx, ch); err != nil {
 			return domain.Order{}, nil, nil, err
 		}
 		authzs = append(authzs, authz)
@@ -137,8 +93,78 @@ func (s *ACME) NewOrder(ctx context.Context, acc domain.Account, identifiers []d
 	return order, authzs, challenges, nil
 }
 
+// validateIdentifiers enforces the order shape: every identifier is a known
+// type with a value, and exactly one is hardware-module.
+func validateIdentifiers(identifiers []domain.Identifier) error {
+	hardwareModules := 0
+	for _, id := range identifiers {
+		switch id.Type {
+		case domain.IdentifierHardwareModule:
+			hardwareModules++
+		case domain.IdentifierPermanent:
+		default:
+			return fmt.Errorf("%w: %q", ErrBadIdentifiers, id.Type)
+		}
+		if id.Value == "" {
+			return fmt.Errorf("%w: empty value", ErrBadIdentifiers)
+		}
+	}
+	if hardwareModules != 1 {
+		return fmt.Errorf("%w: want exactly one hardware-module identifier", ErrBadIdentifiers)
+	}
+	return nil
+}
+
+// createAuthz persists one pending authorization for ident plus its
+// device-attest-01 challenge. The thumbprint argument is the account key's
+// RFC 7638 thumbprint.
+func (s *ACME) createAuthz(
+	ctx context.Context, order domain.Order, ident domain.Identifier, thumbprint string,
+) (domain.Authorization, domain.Challenge, error) {
+	authzID, err := rnd.Token()
+	if err != nil {
+		return domain.Authorization{}, domain.Challenge{}, err
+	}
+	token, err := rnd.Token()
+	if err != nil {
+		return domain.Authorization{}, domain.Challenge{}, err
+	}
+	chalID, err := rnd.Token()
+	if err != nil {
+		return domain.Authorization{}, domain.Challenge{}, err
+	}
+
+	authz := domain.Authorization{
+		ID:         authzID,
+		OrderID:    order.ID,
+		Identifier: ident,
+		Status:     domain.AuthzPending,
+		ExpiresAt:  order.ExpiresAt,
+	}
+	if err := s.Authzs.Create(ctx, authz); err != nil {
+		return domain.Authorization{}, domain.Challenge{}, err
+	}
+	ch := domain.Challenge{
+		ID:      chalID,
+		AuthzID: authz.ID,
+		Type:    domain.ChallengeDeviceAttest01,
+		Token:   token,
+		// The key authorization doubles as the attestation nonce
+		// (attToBeSigned): token ‖ account-key thumbprint (RFC 8555 §8.1,
+		// PLAN.md §2).
+		KeyAuthorization: token + "." + thumbprint,
+		Status:           domain.ChallengePending,
+	}
+	if err := s.Challenges.Create(ctx, ch); err != nil {
+		return domain.Authorization{}, domain.Challenge{}, err
+	}
+	return authz, ch, nil
+}
+
 // Order fetches an order for the given account.
-func (s *ACME) Order(ctx context.Context, orderID string, acc domain.Account) (domain.Order, []domain.Authorization, error) {
+func (s *ACME) Order(
+	ctx context.Context, orderID string, acc domain.Account,
+) (domain.Order, []domain.Authorization, error) {
 	order, err := s.Orders.Get(ctx, orderID)
 	if err != nil {
 		return domain.Order{}, nil, err
@@ -154,7 +180,9 @@ func (s *ACME) Order(ctx context.Context, orderID string, acc domain.Account) (d
 }
 
 // Authz fetches an authorization (with its challenge) for the given account.
-func (s *ACME) Authz(ctx context.Context, authzID string, acc domain.Account) (domain.Authorization, domain.Challenge, error) {
+func (s *ACME) Authz(
+	ctx context.Context, authzID string, acc domain.Account,
+) (domain.Authorization, domain.Challenge, error) {
 	authz, err := s.Authzs.Get(ctx, authzID)
 	if err != nil {
 		return domain.Authorization{}, domain.Challenge{}, err
@@ -174,7 +202,9 @@ func (s *ACME) Authz(ctx context.Context, authzID string, acc domain.Account) (d
 }
 
 // Challenge fetches a challenge and checks it belongs to the account.
-func (s *ACME) Challenge(ctx context.Context, chalID string, acc domain.Account) (domain.Challenge, domain.Authorization, error) {
+func (s *ACME) Challenge(
+	ctx context.Context, chalID string, acc domain.Account,
+) (domain.Challenge, domain.Authorization, error) {
 	ch, err := s.Challenges.Get(ctx, chalID)
 	if err != nil {
 		return domain.Challenge{}, domain.Authorization{}, err

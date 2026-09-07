@@ -7,6 +7,7 @@ package openbao
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"time"
@@ -30,7 +31,7 @@ func New(client *api.Client, mount string) *Gateway {
 // LoginAppRole authenticates the client via AppRole (PLAN.md §7) and installs
 // the returned token on it.
 func LoginAppRole(ctx context.Context, client *api.Client, roleID, secretID string) error {
-	secret, err := client.Logical().WriteWithContext(ctx, "auth/approle/login", map[string]interface{}{
+	secret, err := client.Logical().WriteWithContext(ctx, "auth/approle/login", map[string]any{
 		"role_id":   roleID,
 		"secret_id": secretID,
 	})
@@ -38,7 +39,7 @@ func LoginAppRole(ctx context.Context, client *api.Client, roleID, secretID stri
 		return fmt.Errorf("openbao: approle login: %w", err)
 	}
 	if secret == nil || secret.Auth == nil || secret.Auth.ClientToken == "" {
-		return fmt.Errorf("openbao: approle login returned no token")
+		return errors.New("openbao: approle login returned no token")
 	}
 	client.SetToken(secret.Auth.ClientToken)
 	return nil
@@ -48,7 +49,7 @@ func LoginAppRole(ctx context.Context, client *api.Client, roleID, secretID stri
 // request carries only what PolicyService derived. CSR subject/SANs are
 // ignored (use_csr_common_name=false on the role) — PLAN.md §9.
 func (g *Gateway) Sign(ctx context.Context, req port.SignRequest) (port.IssuedCert, error) {
-	secret, err := g.client.Logical().WriteWithContext(ctx, g.mount+"/sign/"+req.Role, map[string]interface{}{
+	secret, err := g.client.Logical().WriteWithContext(ctx, g.mount+"/sign/"+req.Role, map[string]any{
 		"csr":                  string(req.CSR),
 		"common_name":          req.CommonName,
 		"ttl":                  fmt.Sprintf("%ds", int(req.TTL.Seconds())),
@@ -68,7 +69,7 @@ func (g *Gateway) Sign(ctx context.Context, req port.SignRequest) (port.IssuedCe
 	}
 
 	var chain []byte
-	if raw, ok := secret.Data["ca_chain"].([]interface{}); ok {
+	if raw, ok := secret.Data["ca_chain"].([]any); ok {
 		for _, c := range raw {
 			s, ok := c.(string)
 			if !ok {
@@ -121,7 +122,7 @@ func (g *Gateway) CAChain(ctx context.Context) ([]byte, error) {
 // Revoke implements port.CAGateway. OpenBao rebuilds the CRL on revocation
 // (auto-rebuild off, PLAN.md §7), so a subsequent CRL fetch reflects it.
 func (g *Gateway) Revoke(ctx context.Context, serial string) (time.Time, error) {
-	secret, err := g.client.Logical().WriteWithContext(ctx, g.mount+"/revoke", map[string]interface{}{
+	secret, err := g.client.Logical().WriteWithContext(ctx, g.mount+"/revoke", map[string]any{
 		"serial_number": serial,
 	})
 	if err != nil {
@@ -140,7 +141,7 @@ func (g *Gateway) CRL(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("openbao: fetch crl: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	der, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, fmt.Errorf("openbao: read crl body: %w", err)
@@ -151,7 +152,7 @@ func (g *Gateway) CRL(ctx context.Context) ([]byte, error) {
 // stringField extracts a required string from a secret's data.
 func stringField(secret *api.Secret, key string) (string, error) {
 	if secret == nil || secret.Data == nil {
-		return "", fmt.Errorf("empty response")
+		return "", errors.New("empty response")
 	}
 	v, ok := secret.Data[key].(string)
 	if !ok || v == "" {
@@ -163,7 +164,7 @@ func stringField(secret *api.Secret, key string) (string, error) {
 // numberField extracts a required unix-seconds value from a secret's data.
 func numberField(secret *api.Secret, key string) (int64, error) {
 	if secret == nil || secret.Data == nil {
-		return 0, fmt.Errorf("empty response")
+		return 0, errors.New("empty response")
 	}
 	n, ok := secret.Data[key].(json.Number)
 	if !ok {

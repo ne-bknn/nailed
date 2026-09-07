@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -27,7 +28,8 @@ type EAB struct {
 
 // FetchPortalConfig bootstraps the login flow from the RA URL alone.
 func FetchPortalConfig(ctx context.Context, client *http.Client, raURL string) (PortalConfig, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(raURL, "/")+"/portal/config", nil)
+	endpoint := strings.TrimSuffix(raURL, "/") + "/portal/config"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, http.NoBody)
 	if err != nil {
 		return PortalConfig{}, err
 	}
@@ -35,7 +37,7 @@ func FetchPortalConfig(ctx context.Context, client *http.Client, raURL string) (
 	if err != nil {
 		return PortalConfig{}, fmt.Errorf("enroll: portal config: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return PortalConfig{}, fmt.Errorf("enroll: portal config: HTTP %d", resp.StatusCode)
 	}
@@ -52,11 +54,10 @@ func FetchPortalConfig(ctx context.Context, client *http.Client, raURL string) (
 // MintEAB exchanges the ID token for a single-use EAB credential
 // (ra/PLAN.md §8 step 2).
 func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier string) (EAB, error) {
-	body, err := json.Marshal(map[string]string{"tier": tier})
-	if err != nil {
-		return EAB{}, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(raURL, "/")+"/portal/eab", bytes.NewReader(body))
+	// map[string]string always encodes; the error is impossible (errchkjson).
+	body, _ := json.Marshal(map[string]string{"tier": tier})
+	endpoint := strings.TrimSuffix(raURL, "/") + "/portal/eab"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return EAB{}, err
 	}
@@ -67,7 +68,7 @@ func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier stri
 	if err != nil {
 		return EAB{}, fmt.Errorf("enroll: mint eab: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusOK {
 		return EAB{}, fmt.Errorf("enroll: mint eab: HTTP %d: %s", resp.StatusCode, raw)
@@ -77,7 +78,8 @@ func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier stri
 		HMACKey   string `json:"hmac_key"`
 		Directory string `json:"directory"`
 	}
-	if err := json.Unmarshal(raw, &out); err != nil {
+	err = json.Unmarshal(raw, &out)
+	if err != nil {
 		return EAB{}, fmt.Errorf("enroll: mint eab: %w", err)
 	}
 	key, err := base64.RawURLEncoding.DecodeString(out.HMACKey)
@@ -85,7 +87,7 @@ func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier stri
 		return EAB{}, fmt.Errorf("enroll: mint eab: hmac_key: %w", err)
 	}
 	if out.KeyID == "" || len(key) == 0 || out.Directory == "" {
-		return EAB{}, fmt.Errorf("enroll: mint eab: incomplete response")
+		return EAB{}, errors.New("enroll: mint eab: incomplete response")
 	}
 	return EAB{KeyID: out.KeyID, HMACKey: key, Directory: out.Directory}, nil
 }

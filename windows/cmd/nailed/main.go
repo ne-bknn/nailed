@@ -7,12 +7,12 @@
 package main
 
 import (
-	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"os"
 
@@ -70,7 +70,7 @@ Key container: %q in the Microsoft Platform Crypto Provider (CurrentUser).
 `, version, cngstore.DefaultKeyName)
 }
 
-func cmdStatus(args []string) error {
+func cmdStatus(_ []string) error {
 	key := cngstore.DefaultKeyName
 	present, err := cngstore.Exists(key)
 	if err != nil {
@@ -92,8 +92,9 @@ func cmdStatus(args []string) error {
 		}
 	}
 	if pub, err := cngstore.PublicKey(key); err == nil {
-		point := elliptic.Marshal(pub.Curve, pub.X, pub.Y)
-		fmt.Printf("Public key:  %s (%s)\n", hex.EncodeToString(point), pub.Curve.Params().Name)
+		if point, err := pub.Bytes(); err == nil {
+			fmt.Printf("Public key:  %s (%s)\n", hex.EncodeToString(point), pub.Curve.Params().Name)
+		}
 	}
 	return nil
 }
@@ -105,7 +106,7 @@ func cmdGenerate(args []string) error {
 		if present, err := cngstore.Exists(key); err != nil {
 			return err
 		} else if present {
-			return fmt.Errorf("identity already exists (use -force to overwrite)")
+			return errors.New("identity already exists (use -force to overwrite)")
 		}
 	}
 	if err := cngstore.Generate(key, force); err != nil {
@@ -132,7 +133,7 @@ func cmdCSR(args []string) error {
 		}
 	}
 	if cn == "" {
-		return fmt.Errorf("generate-csr requires a common name: nailed generate-csr <CN>")
+		return errors.New("generate-csr requires a common name: nailed generate-csr <CN>")
 	}
 
 	signer, err := cngstore.NewSigner(cngstore.DefaultKeyName)
@@ -152,6 +153,7 @@ func cmdCSR(args []string) error {
 		_, err = os.Stdout.Write(pemBytes)
 		return err
 	}
+	//nolint:gosec // G703: out is the user-supplied -o CLI argument; the CLI's own caller chooses the path
 	if err := os.WriteFile(out, pemBytes, 0o600); err != nil {
 		return err
 	}
@@ -159,7 +161,7 @@ func cmdCSR(args []string) error {
 	return nil
 }
 
-func cmdDelete(args []string) error {
+func cmdDelete(_ []string) error {
 	if err := cngstore.Delete(cngstore.DefaultKeyName); err != nil {
 		return err
 	}

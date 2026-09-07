@@ -5,6 +5,8 @@ import "time"
 // Platform is the device platform an attestation came from.
 type Platform string
 
+// Platforms an attestation can originate from; each maps to exactly one
+// AttestationFormat (tpm for Linux/Windows, apple-appattest for macOS).
 const (
 	PlatformLinux   Platform = "linux"
 	PlatformWindows Platform = "windows"
@@ -15,10 +17,10 @@ const (
 type ProofingState string
 
 const (
-	// ProofingNone: never proofed. Eligible for tier 1 only.
+	// ProofingNone means never proofed. Eligible for tier 1 only.
 	ProofingNone ProofingState = "none"
-	// ProofingVerified: an officer confirmed the human and the device, binding
-	// the verification to this device's attested key. Tier-2 eligible.
+	// ProofingVerified means an officer confirmed the human and the device,
+	// binding the verification to this device's attested key. Tier-2 eligible.
 	ProofingVerified ProofingState = "verified"
 )
 

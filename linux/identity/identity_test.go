@@ -1,6 +1,7 @@
 package identity_test
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -32,7 +33,7 @@ func newManager(t *testing.T) *identity.Manager {
 	if err != nil {
 		t.Fatalf("get simulator: %v", err)
 	}
-	t.Cleanup(func() { sim.Close() })
+	t.Cleanup(func() { _ = sim.Close() })
 	tpm := transport.FromReadWriteCloser(sim)
 	open := func() (transport.TPMCloser, error) { return nopCloser{tpm}, nil }
 
@@ -112,17 +113,17 @@ func TestPINGatingAndLogin(t *testing.T) {
 	}
 
 	// Signing before login must be refused.
-	if _, err := m.Sign(digest("x")); !errors.Is(err, identity.ErrLoginRequired) {
+	if _, err = m.Sign(digest("x")); !errors.Is(err, identity.ErrLoginRequired) {
 		t.Fatalf("sign before login err = %v, want ErrLoginRequired", err)
 	}
 
 	// Wrong PIN must fail.
-	if err := m.Login([]byte("0000")); err == nil {
+	if err = m.Login([]byte("0000")); err == nil {
 		t.Fatal("login with wrong PIN succeeded, want failure")
 	}
 
 	// Correct PIN unlocks signing.
-	if err := m.Login(pin); err != nil {
+	if err = m.Login(pin); err != nil {
 		t.Fatalf("login: %v", err)
 	}
 
@@ -174,14 +175,14 @@ func TestImportCertificate(t *testing.T) {
 
 	// Matching cert (CA-issued for the TPM public key) is accepted.
 	good := issueCert(t, pub)
-	if err := m.ImportCertificate(good); err != nil {
+	if err = m.ImportCertificate(good); err != nil {
 		t.Fatalf("import matching cert: %v", err)
 	}
 	got, err := m.Certificate()
 	if err != nil {
 		t.Fatalf("certificate: %v", err)
 	}
-	if string(got) != string(good) {
+	if !bytes.Equal(got, good) {
 		t.Fatal("stored certificate differs from imported DER")
 	}
 

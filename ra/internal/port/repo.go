@@ -21,6 +21,7 @@ type NonceRepo interface {
 
 // EABRepo stores the SSO→ACME bridge credentials (PLAN.md §6).
 type EABRepo interface {
+	// Create stores a freshly minted credential; KeyID must be unique.
 	Create(ctx context.Context, cred domain.EABCredential) error
 	// Get returns the credential without consuming it (MAC check first).
 	Get(ctx context.Context, keyID string) (domain.EABCredential, error)
@@ -31,7 +32,9 @@ type EABRepo interface {
 
 // AccountRepo stores ACME accounts. The JWK is persisted verbatim.
 type AccountRepo interface {
+	// Create stores a new account; both ID and Thumbprint must be unique.
 	Create(ctx context.Context, acc domain.Account) error
+	// Get resolves the account id carried in the kid URL.
 	Get(ctx context.Context, id string) (domain.Account, error)
 	// GetByThumbprint resolves the RFC 7638 thumbprint to an account, for
 	// deduplicating newAccount on the same key.
@@ -40,31 +43,48 @@ type AccountRepo interface {
 
 // OrderRepo stores ACME orders.
 type OrderRepo interface {
+	// Create stores a pending order.
 	Create(ctx context.Context, o domain.Order) error
+	// Get returns the order by id regardless of owner; the service checks the
+	// account binding.
 	Get(ctx context.Context, id string) (domain.Order, error)
+	// Update persists the mutable columns (state, CSR, serial) of an existing
+	// order; NotFoundError if it does not exist.
 	Update(ctx context.Context, o domain.Order) error
 }
 
 // AuthzRepo stores ACME authorizations.
 type AuthzRepo interface {
+	// Create stores a pending authorization for an existing order.
 	Create(ctx context.Context, a domain.Authorization) error
+	// Get returns the authorization by id regardless of owner.
 	Get(ctx context.Context, id string) (domain.Authorization, error)
+	// ListByOrder returns every authorization of the order, in a stable order.
 	ListByOrder(ctx context.Context, orderID string) ([]domain.Authorization, error)
+	// Update persists the status of an existing authorization; NotFoundError
+	// if it does not exist.
 	Update(ctx context.Context, a domain.Authorization) error
 }
 
 // ChallengeRepo stores device-attest-01 challenges.
 type ChallengeRepo interface {
+	// Create stores a pending challenge for an existing authorization.
 	Create(ctx context.Context, c domain.Challenge) error
+	// Get returns the challenge by id regardless of owner.
 	Get(ctx context.Context, id string) (domain.Challenge, error)
+	// GetByAuthz returns the authorization's single challenge.
 	GetByAuthz(ctx context.Context, authzID string) (domain.Challenge, error)
+	// Update persists status and validation time of an existing challenge;
+	// NotFoundError if it does not exist.
 	Update(ctx context.Context, c domain.Challenge) error
 }
 
 // CertificateRepo is the issued-cert index (PLAN.md §6); OpenBao holds the
 // bytes.
 type CertificateRepo interface {
+	// Create records an issued certificate; Serial must be unique.
 	Create(ctx context.Context, c domain.Certificate) error
+	// Get returns the index record by the CA-formatted serial.
 	Get(ctx context.Context, serial string) (domain.Certificate, error)
 }
 
@@ -72,4 +92,5 @@ type CertificateRepo interface {
 // (not domain) because it is a persistence concern.
 type NotFoundError struct{ Entity string }
 
+// Error names the missing entity ("order not found").
 func (e NotFoundError) Error() string { return e.Entity + " not found" }

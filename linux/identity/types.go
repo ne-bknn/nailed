@@ -8,9 +8,9 @@ import "crypto/ecdsa"
 type KeyType int
 
 const (
-	// NoAuth: the key has no authValue and signs without a PIN.
+	// NoAuth means the key has no authValue and signs without a PIN.
 	NoAuth KeyType = iota
-	// PIN: the key's authValue must be supplied (via Login) before signing.
+	// PIN means the key's authValue must be supplied (via Login) before signing.
 	PIN
 )
 

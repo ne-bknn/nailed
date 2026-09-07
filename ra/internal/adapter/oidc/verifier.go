@@ -4,6 +4,7 @@ package oidc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	gooidc "github.com/coreos/go-oidc/v3/oidc"
@@ -11,6 +12,9 @@ import (
 	"github.com/ne-bknn/nailed/ra/internal/domain"
 )
 
+// Verifier is the port.IdentityVerifier for one issuer/client-id pair. It is
+// safe for concurrent use; the JWKS is fetched lazily and refreshed on unknown
+// key ids by go-oidc.
 type Verifier struct {
 	inner *gooidc.IDTokenVerifier
 }
@@ -44,7 +48,7 @@ func (v *Verifier) Verify(ctx context.Context, rawIDToken string) (domain.Identi
 		Groups:  claims.Groups,
 	}
 	if !identity.Valid() {
-		return domain.Identity{}, fmt.Errorf("oidc: token has no subject")
+		return domain.Identity{}, errors.New("oidc: token has no subject")
 	}
 	return identity, nil
 }

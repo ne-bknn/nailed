@@ -5,6 +5,8 @@ import "time"
 // CertStatus is the lifecycle state of an issued certificate.
 type CertStatus string
 
+// Certificate lifecycle states. Expiry is not a state: it is derived from
+// NotAfter (Expired) so the index never needs a sweeper.
 const (
 	CertActive  CertStatus = "active"
 	CertRevoked CertStatus = "revoked"
@@ -45,6 +47,6 @@ func (c *Certificate) Revoke(at time.Time, reason string) error {
 }
 
 // Expired reports whether the certificate is past its validity at now.
-func (c Certificate) Expired(now time.Time) bool {
+func (c *Certificate) Expired(now time.Time) bool {
 	return now.After(c.NotAfter)
 }

@@ -40,6 +40,10 @@ const (
 	ecdsaP256Magic         = 0x31534345 // BCRYPT_ECDSA_PUBLIC_P256_MAGIC
 
 	nteBadKeyset = 0x80090016 // key container not found
+
+	// Prefix byte for an uncompressed elliptic-curve point (0x04 || X || Y),
+	// per SEC 1 §2.3.3.
+	uncompressedPointTag = 0x04
 )
 
 var (
@@ -66,7 +70,9 @@ func wide(s string) *uint16 {
 
 func freeObject(h uintptr) {
 	if h != 0 {
-		procFreeObject.Call(h)
+		// Best-effort cleanup: the handle is going out of scope either way,
+		// and there is nothing actionable to do with a failure here.
+		_, _, _ = procFreeObject.Call(h)
 	}
 }
 
@@ -257,7 +263,9 @@ func exportPublic(kh uintptr) ([]byte, error) {
 	return buf[:size], nil
 }
 
-// parseECCPublicBlob decodes a BCRYPT_ECCKEY_BLOB (header {Magic, Key} then X, Y).
+// parseECCPublicBlob decodes a BCRYPT_ECCKEY_BLOB (header {Magic, Key} then X,
+// Y) into the SEC 1 uncompressed point format (0x04 || X || Y) that
+// ecdsa.ParseUncompressedPublicKey expects.
 func parseECCPublicBlob(buf []byte) (*ecdsa.PublicKey, error) {
 	var header struct{ Magic, Key uint32 }
 	rd := bytes.NewReader(buf)
@@ -267,19 +275,16 @@ func parseECCPublicBlob(buf []byte) (*ecdsa.PublicKey, error) {
 	if header.Magic != ecdsaP256Magic {
 		return nil, fmt.Errorf("unexpected ECC blob magic %#x (want P-256)", header.Magic)
 	}
-	x := make([]byte, header.Key)
-	y := make([]byte, header.Key)
-	if _, err := io.ReadFull(rd, x); err != nil {
-		return nil, fmt.Errorf("read X: %w", err)
+	point := make([]byte, 1+2*header.Key)
+	point[0] = uncompressedPointTag
+	if _, err := io.ReadFull(rd, point[1:]); err != nil {
+		return nil, fmt.Errorf("read coordinates: %w", err)
 	}
-	if _, err := io.ReadFull(rd, y); err != nil {
-		return nil, fmt.Errorf("read Y: %w", err)
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+	if err != nil {
+		return nil, fmt.Errorf("parse ECC public key: %w", err)
 	}
-	return &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     new(big.Int).SetBytes(x),
-		Y:     new(big.Int).SetBytes(y),
-	}, nil
+	return pub, nil
 }
 
 // Delete removes the named key container from the TPM.

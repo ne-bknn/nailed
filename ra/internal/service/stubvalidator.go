@@ -15,7 +15,9 @@ import (
 type StubChallengeValidator struct{}
 
 // Validate implements port.ChallengeValidator by unconditionally trusting.
-func (StubChallengeValidator) Validate(ctx context.Context, ch domain.Challenge, authz domain.Authorization, payload []byte) (domain.AttestationResult, error) {
+func (StubChallengeValidator) Validate(
+	ctx context.Context, ch domain.Challenge, authz domain.Authorization, _ []byte,
+) (domain.AttestationResult, error) {
 	slog.WarnContext(ctx, "STUB challenge validator accepted a challenge without attestation",
 		"challenge", ch.ID, "identifier", authz.Identifier.Value)
 	return domain.AttestationResult{

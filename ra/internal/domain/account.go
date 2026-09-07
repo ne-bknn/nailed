@@ -8,6 +8,8 @@ import (
 // AccountStatus is the ACME account status (RFC 8555 §7.1.2).
 type AccountStatus string
 
+// Account statuses. Only AccountValid may act; deactivation is client-initiated
+// (RFC 8555 §7.3.6), revocation is the server's.
 const (
 	AccountValid       AccountStatus = "valid"
 	AccountDeactivated AccountStatus = "deactivated"

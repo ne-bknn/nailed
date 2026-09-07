@@ -5,6 +5,8 @@ import "time"
 // AuthzStatus is the ACME authorization status (RFC 8555 §7.1.6).
 type AuthzStatus string
 
+// Authorization statuses. An authorization is valid once its single challenge
+// is; invalid or expired ones never recover.
 const (
 	AuthzPending AuthzStatus = "pending"
 	AuthzValid   AuthzStatus = "valid"
@@ -32,6 +34,7 @@ const ChallengeDeviceAttest01 ChallengeType = "device-attest-01"
 // ChallengeStatus is the ACME challenge status (RFC 8555 §8).
 type ChallengeStatus string
 
+// Challenge statuses; legal moves are in challengeTransitions.
 const (
 	ChallengePending    ChallengeStatus = "pending"
 	ChallengeProcessing ChallengeStatus = "processing"

@@ -32,7 +32,9 @@ type AccountBinding struct {
 var ErrEABInvalid = errors.New("external account binding invalid")
 
 // MintEAB issues a single-use EAB credential scoped to subject + tier.
-func (s *AccountBinding) MintEAB(ctx context.Context, identity domain.Identity, tier domain.Tier) (domain.EABCredential, error) {
+func (s *AccountBinding) MintEAB(
+	ctx context.Context, identity domain.Identity, tier domain.Tier,
+) (domain.EABCredential, error) {
 	if !identity.Valid() {
 		return domain.EABCredential{}, errors.New("mint eab: identity without subject")
 	}
@@ -66,9 +68,12 @@ func (s *AccountBinding) MintEAB(ctx context.Context, identity domain.Identity, 
 // existing account is returned with created=false and the EAB stays
 // unconsumed.
 //
-// eabRaw is the inner JWS from the newAccount payload; accountKey is the outer
-// (account) key; url is the newAccount URL both JWS "url" headers must match.
-func (s *AccountBinding) BindAccount(ctx context.Context, accountKey jose.JSONWebKey, eabRaw []byte, url string) (domain.Account, bool, error) {
+// The eabRaw argument is the inner JWS from the newAccount payload; accountKey
+// is the outer (account) key; url is the newAccount URL both JWS "url" headers
+// must match.
+func (s *AccountBinding) BindAccount(
+	ctx context.Context, accountKey jose.JSONWebKey, eabRaw []byte, url string,
+) (domain.Account, bool, error) {
 	thumbprint, err := keyThumbprint(accountKey)
 	if err != nil {
 		return domain.Account{}, false, err
@@ -87,7 +92,7 @@ func (s *AccountBinding) BindAccount(ctx context.Context, accountKey jose.JSONWe
 	if err != nil {
 		return domain.Account{}, false, err
 	}
-	if err := cred.Usable(s.Now()); err != nil {
+	if err = cred.Usable(s.Now()); err != nil {
 		return domain.Account{}, false, fmt.Errorf("%w: %w", ErrEABInvalid, err)
 	}
 	consumed, err := s.EABs.Consume(ctx, cred.KeyID)
@@ -119,7 +124,9 @@ func (s *AccountBinding) BindAccount(ctx context.Context, accountKey jose.JSONWe
 
 // verifyEAB checks the inner JWS: HS256 with a known key id, MAC valid, url
 // matching the outer request, and payload equal to the account key.
-func (s *AccountBinding) verifyEAB(ctx context.Context, accountKey jose.JSONWebKey, eabRaw []byte, url string) (domain.EABCredential, error) {
+func (s *AccountBinding) verifyEAB(
+	ctx context.Context, accountKey jose.JSONWebKey, eabRaw []byte, url string,
+) (domain.EABCredential, error) {
 	jws, err := jose.ParseSigned(string(eabRaw), []jose.SignatureAlgorithm{jose.HS256})
 	if err != nil {
 		return domain.EABCredential{}, fmt.Errorf("%w: %w", ErrEABInvalid, err)
@@ -131,7 +138,7 @@ func (s *AccountBinding) verifyEAB(ctx context.Context, accountKey jose.JSONWebK
 	if protected.KeyID == "" {
 		return domain.EABCredential{}, fmt.Errorf("%w: no kid", ErrEABInvalid)
 	}
-	if eabURL, _ := protected.ExtraHeaders["url"].(string); eabURL != url {
+	if eabURL, ok := protected.ExtraHeaders["url"].(string); !ok || eabURL != url {
 		return domain.EABCredential{}, fmt.Errorf("%w: url mismatch", ErrEABInvalid)
 	}
 
@@ -152,7 +159,7 @@ func (s *AccountBinding) verifyEAB(ctx context.Context, accountKey jose.JSONWebK
 	// The EAB payload must be the account key itself (RFC 8555 §7.3.4) —
 	// compare by thumbprint, not bytes.
 	var payloadKey jose.JSONWebKey
-	if err := payloadKey.UnmarshalJSON(payload); err != nil {
+	if err = payloadKey.UnmarshalJSON(payload); err != nil {
 		return domain.EABCredential{}, fmt.Errorf("%w: payload is not a jwk", ErrEABInvalid)
 	}
 	outer, err := keyThumbprint(accountKey)

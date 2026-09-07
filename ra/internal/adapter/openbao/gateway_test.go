@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"os"
 	"strings"
@@ -44,7 +45,10 @@ path "pki_int/crl"           { capabilities = ["read"] }
 `
 
 func TestMain(m *testing.M) {
-	testutil.EnsureContainerEnv()
+	if err := testutil.EnsureContainerEnv(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 
@@ -108,7 +112,7 @@ func TestGatewayLifecycle(t *testing.T) {
 	if !inters.AppendCertsFromPEM(issued.ChainPEM) {
 		t.Fatal("bad chain PEM")
 	}
-	if _, err := leaf.Verify(x509.VerifyOptions{
+	if _, err = leaf.Verify(x509.VerifyOptions{
 		Roots:         roots,
 		Intermediates: inters,
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
@@ -154,7 +158,7 @@ func TestGatewayLifecycle(t *testing.T) {
 
 	t.Run("least privilege", func(t *testing.T) {
 		// The AppRole token must not manage the PKI mount itself.
-		_, err := ra.Logical().WriteWithContext(ctx, mountInt+"/roles/evil", map[string]interface{}{
+		_, err := ra.Logical().WriteWithContext(ctx, mountInt+"/roles/evil", map[string]any{
 			"allow_any_name": true,
 		})
 		if err == nil || !strings.Contains(err.Error(), "permission denied") {
@@ -183,7 +187,7 @@ func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, str
 	if err := c.Sys().PutPolicyWithContext(ctx, "nailed-ra", raPolicy); err != nil {
 		t.Fatalf("put policy: %v", err)
 	}
-	testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra", map[string]interface{}{
+	testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra", map[string]any{
 		"token_policies": "nailed-ra",
 		"token_ttl":      "1h",
 		"token_max_ttl":  "4h",
@@ -193,7 +197,7 @@ func setupAppRole(t *testing.T, ctx context.Context, c *api.Client) (string, str
 	if err != nil {
 		t.Fatalf("read role-id: %v", err)
 	}
-	secretID := testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra/secret-id", map[string]interface{}{})
+	secretID := testutil.BaoWrite(t, ctx, c, "auth/approle/role/nailed-ra/secret-id", map[string]any{})
 	return roleID.Data["role_id"].(string), secretID.Data["secret_id"].(string)
 }
 

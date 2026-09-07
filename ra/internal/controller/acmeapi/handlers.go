@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/ne-bknn/nailed/ra/internal/domain"
@@ -50,11 +51,11 @@ func (h *Handler) setCommonHeaders(w http.ResponseWriter, r *http.Request) {
 
 // url builds an absolute URL under the request's tier prefix.
 func (h *Handler) url(r *http.Request, parts ...string) string {
-	u := h.ExternalURL + "/acme/" + r.PathValue("tier")
-	for _, p := range parts {
-		u += "/" + p
+	base := h.ExternalURL + "/acme/" + r.PathValue("tier")
+	if len(parts) == 0 {
+		return base
 	}
-	return u
+	return base + "/" + strings.Join(parts, "/")
 }
 
 // pathTier validates the {tier} path element.
@@ -79,16 +80,34 @@ func requireTier(r *http.Request, acc *domain.Account) *problem {
 	return nil
 }
 
+// kidRequest is the prologue of every endpoint after newAccount: a
+// kid-authenticated JWS whose account is bound to the directory tier. On
+// failure the problem is already written and ok is false.
+func (h *Handler) kidRequest(w http.ResponseWriter, r *http.Request) (*jwsRequest, bool) {
+	req, p := h.parseJWS(r, true)
+	if p == nil {
+		p = requireTier(r, req.account)
+	}
+	if p != nil {
+		h.writeProblem(w, r, p)
+		return nil, false
+	}
+	return req, true
+}
+
+// fieldStatus is the JSON member every ACME resource representation carries.
+const fieldStatus = "status"
+
 func (h *Handler) directory(w http.ResponseWriter, r *http.Request) {
 	if _, p := pathTier(r); p != nil {
 		h.writeProblem(w, r, p)
 		return
 	}
-	h.writeJSON(w, r, http.StatusOK, map[string]interface{}{
+	h.writeJSON(w, r, http.StatusOK, map[string]any{
 		"newNonce":   h.url(r, "new-nonce"),
 		"newAccount": h.url(r, "new-account"),
 		"newOrder":   h.url(r, "new-order"),
-		"meta": map[string]interface{}{
+		"meta": map[string]any{
 			"externalAccountRequired": true,
 		},
 	})
@@ -136,7 +155,8 @@ func (h *Handler) newAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	acc, created, err := h.Binding.BindAccount(r.Context(), *req.jwk, payload.ExternalAccountBinding, h.ExternalURL+r.URL.Path)
+	acc, created, err := h.Binding.BindAccount(
+		r.Context(), *req.jwk, payload.ExternalAccountBinding, h.ExternalURL+r.URL.Path)
 	if err != nil {
 		if errors.Is(err, service.ErrEABInvalid) {
 			h.writeProblem(w, r, unauthorized(err.Error()))
@@ -155,20 +175,15 @@ func (h *Handler) newAccount(w http.ResponseWriter, r *http.Request) {
 	if !created {
 		status = http.StatusOK
 	}
-	h.writeJSON(w, r, status, map[string]interface{}{
-		"status":  string(acc.Status),
-		"contact": payload.Contact,
+	h.writeJSON(w, r, status, map[string]any{
+		fieldStatus: string(acc.Status),
+		"contact":   payload.Contact,
 	})
 }
 
 func (h *Handler) newOrder(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	var payload struct {
@@ -197,13 +212,8 @@ func (h *Handler) newOrder(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	order, authzs, err := h.ACME.Order(r.Context(), r.PathValue("id"), *req.account)
@@ -215,13 +225,8 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) authz(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	authz, ch, err := h.ACME.Authz(r.Context(), r.PathValue("id"), *req.account)
@@ -233,13 +238,8 @@ func (h *Handler) authz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) challenge(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	ch, _, err := h.ACME.Challenge(r.Context(), r.PathValue("id"), *req.account)
@@ -258,13 +258,8 @@ func (h *Handler) challenge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	var payload struct {
@@ -281,7 +276,7 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	}
 
 	orderID := r.PathValue("id")
-	if _, err := h.Enroll.Finalize(r.Context(), orderID, *req.account, csrDER); err != nil {
+	if _, err = h.Enroll.Finalize(r.Context(), orderID, *req.account, csrDER); err != nil {
 		switch {
 		case errors.Is(err, service.ErrOrderNotReady):
 			h.writeProblem(w, r, orderNotReady("order is not ready for finalization"))
@@ -302,13 +297,8 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) certificate(w http.ResponseWriter, r *http.Request) {
-	req, p := h.parseJWS(r, true)
-	if p != nil {
-		h.writeProblem(w, r, p)
-		return
-	}
-	if p := requireTier(r, req.account); p != nil {
-		h.writeProblem(w, r, p)
+	req, ok := h.kidRequest(w, r)
+	if !ok {
 		return
 	}
 	order, _, err := h.ACME.Order(r.Context(), r.PathValue("id"), *req.account)
@@ -352,14 +342,14 @@ func (h *Handler) notFoundOrInternal(w http.ResponseWriter, r *http.Request, err
 	h.internal(w, r, err)
 }
 
-// --- DTOs (RFC 8555 §7.1 resource representations) ---
+// DTOs: the RFC 8555 §7.1 resource representations.
 
 type identifierDTO struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
 }
 
-func (h *Handler) orderDTO(r *http.Request, order domain.Order, authzs []domain.Authorization) map[string]interface{} {
+func (h *Handler) orderDTO(r *http.Request, order domain.Order, authzs []domain.Authorization) map[string]any {
 	identifiers := make([]identifierDTO, 0, len(order.Identifiers))
 	for _, id := range order.Identifiers {
 		identifiers = append(identifiers, identifierDTO{Type: string(id.Type), Value: id.Value})
@@ -368,8 +358,8 @@ func (h *Handler) orderDTO(r *http.Request, order domain.Order, authzs []domain.
 	for _, a := range authzs {
 		authzURLs = append(authzURLs, h.url(r, "authz", a.ID))
 	}
-	dto := map[string]interface{}{
-		"status":         string(order.State),
+	dto := map[string]any{
+		fieldStatus:      string(order.State),
 		"expires":        order.ExpiresAt.Format(time.RFC3339),
 		"identifiers":    identifiers,
 		"authorizations": authzURLs,
@@ -381,21 +371,21 @@ func (h *Handler) orderDTO(r *http.Request, order domain.Order, authzs []domain.
 	return dto
 }
 
-func (h *Handler) authzDTO(r *http.Request, authz domain.Authorization, ch domain.Challenge) map[string]interface{} {
-	return map[string]interface{}{
-		"status":     string(authz.Status),
+func (h *Handler) authzDTO(r *http.Request, authz domain.Authorization, ch domain.Challenge) map[string]any {
+	return map[string]any{
+		fieldStatus:  string(authz.Status),
 		"expires":    authz.ExpiresAt.Format(time.RFC3339),
 		"identifier": identifierDTO{Type: string(authz.Identifier.Type), Value: authz.Identifier.Value},
-		"challenges": []map[string]interface{}{h.challengeDTO(r, ch)},
+		"challenges": []map[string]any{h.challengeDTO(r, ch)},
 	}
 }
 
-func (h *Handler) challengeDTO(r *http.Request, ch domain.Challenge) map[string]interface{} {
-	dto := map[string]interface{}{
-		"type":   string(ch.Type),
-		"url":    h.url(r, "challenge", ch.ID),
-		"status": string(ch.Status),
-		"token":  ch.Token,
+func (h *Handler) challengeDTO(r *http.Request, ch domain.Challenge) map[string]any {
+	dto := map[string]any{
+		"type":      string(ch.Type),
+		"url":       h.url(r, "challenge", ch.ID),
+		fieldStatus: string(ch.Status),
+		"token":     ch.Token,
 	}
 	if ch.ValidatedAt != nil {
 		dto["validated"] = ch.ValidatedAt.Format(time.RFC3339)

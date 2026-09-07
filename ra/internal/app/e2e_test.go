@@ -44,7 +44,10 @@ const (
 )
 
 func TestMain(m *testing.M) {
-	testutil.EnsureContainerEnv()
+	if err := testutil.EnsureContainerEnv(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 
@@ -61,7 +64,7 @@ func TestEnrollmentE2E(t *testing.T) {
 	if _, err := postgres.Migrate(ctx, conn, migrations.FS); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	conn.Close(ctx)
+	_ = conn.Close(ctx)
 	pool, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatalf("pool: %v", err)
@@ -75,7 +78,7 @@ func TestEnrollmentE2E(t *testing.T) {
 	gw := openbao.New(bao, "pki_int")
 
 	// Fake IdP + verifier.
-	idp := startFakeIdP(t)
+	idp := startFakeIDP(t)
 	verifier, err := oidcadapter.New(ctx, idp.issuer(), clientID)
 	if err != nil {
 		t.Fatalf("oidc verifier: %v", err)
@@ -105,10 +108,10 @@ func TestEnrollmentE2E(t *testing.T) {
 		t.Fatalf("portal config: %v", err)
 	}
 	var portalCfg map[string]string
-	if err := json.NewDecoder(cfgResp.Body).Decode(&portalCfg); err != nil {
+	if err = json.NewDecoder(cfgResp.Body).Decode(&portalCfg); err != nil {
 		t.Fatalf("portal config decode: %v", err)
 	}
-	cfgResp.Body.Close()
+	_ = cfgResp.Body.Close()
 	if portalCfg["issuer"] != idp.issuer() || portalCfg["client_id"] != clientID {
 		t.Fatalf("portal config = %v, want issuer %s client %s", portalCfg, idp.issuer(), clientID)
 	}
@@ -155,10 +158,10 @@ func TestEnrollmentE2E(t *testing.T) {
 	if chal == nil {
 		t.Fatalf("no device-attest-01 challenge in %+v", authz.Challenges)
 	}
-	if _, err := cl.Accept(ctx, chal); err != nil {
+	if _, err = cl.Accept(ctx, chal); err != nil {
 		t.Fatalf("Accept: %v", err)
 	}
-	if _, err := cl.WaitAuthorization(ctx, authz.URI); err != nil {
+	if _, err = cl.WaitAuthorization(ctx, authz.URI); err != nil {
 		t.Fatalf("WaitAuthorization: %v", err)
 	}
 
@@ -264,7 +267,7 @@ func mintEAB(t *testing.T, base, idToken, tier string, wantStatus int) map[strin
 	if err != nil {
 		t.Fatalf("portal request: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != wantStatus {
 		t.Fatalf("portal status = %d, want %d", resp.StatusCode, wantStatus)
 	}
@@ -283,14 +286,14 @@ func mintEAB(t *testing.T, base, idToken, tier string, wantStatus int) map[strin
 	return out
 }
 
-// fakeIdP is a minimal OIDC issuer: discovery + JWKS + RS256-signed ID tokens.
-type fakeIdP struct {
+// fakeIDP is a minimal OIDC issuer: discovery + JWKS + RS256-signed ID tokens.
+type fakeIDP struct {
 	srv    *httptest.Server
 	key    *rsa.PrivateKey
 	signer jose.Signer
 }
 
-func startFakeIdP(t *testing.T) *fakeIdP {
+func startFakeIDP(t *testing.T) *fakeIDP {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -304,11 +307,11 @@ func startFakeIdP(t *testing.T) *fakeIdP {
 		t.Fatal(err)
 	}
 
-	idp := &fakeIdP{key: key, signer: signer}
+	idp := &fakeIDP{key: key, signer: signer}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                idp.issuer(),
 			"jwks_uri":                              idp.issuer() + "/keys",
 			"authorization_endpoint":                idp.issuer() + "/auth",
@@ -318,7 +321,7 @@ func startFakeIdP(t *testing.T) *fakeIdP {
 			"subject_types_supported":               []string{"public"},
 		})
 	})
-	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /keys", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 			{Key: &key.PublicKey, KeyID: "test-key", Algorithm: "RS256", Use: "sig"},
@@ -329,13 +332,13 @@ func startFakeIdP(t *testing.T) *fakeIdP {
 	return idp
 }
 
-func (f *fakeIdP) issuer() string { return f.srv.URL }
+func (f *fakeIDP) issuer() string { return f.srv.URL }
 
 // mint signs an ID token for the subject.
-func (f *fakeIdP) mint(t *testing.T, subject, audience string) string {
+func (f *fakeIDP) mint(t *testing.T, subject, audience string) string {
 	t.Helper()
 	now := time.Now()
-	claims, err := json.Marshal(map[string]interface{}{
+	claims, err := json.Marshal(map[string]any{
 		"iss":   f.issuer(),
 		"sub":   subject,
 		"aud":   audience,

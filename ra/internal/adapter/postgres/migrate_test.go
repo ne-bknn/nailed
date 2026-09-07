@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -15,7 +16,10 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testutil.EnsureContainerEnv()
+	if err := testutil.EnsureContainerEnv(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	os.Exit(m.Run())
 }
 
@@ -108,6 +112,6 @@ func startPostgres(t *testing.T, ctx context.Context) *pgx.Conn {
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
-	t.Cleanup(func() { conn.Close(context.Background()) })
+	t.Cleanup(func() { _ = conn.Close(context.Background()) })
 	return conn
 }

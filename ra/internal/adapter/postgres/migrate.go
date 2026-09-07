@@ -39,23 +39,14 @@ func Migrate(ctx context.Context, conn *pgx.Conn, fsys fs.FS) (int, error) {
 	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", advisoryLockKey); err != nil {
 		return 0, fmt.Errorf("migrate: acquire lock: %w", err)
 	}
-	defer conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", advisoryLockKey)
+	// The session ends with the connection; an unlock failure changes nothing.
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), "SELECT pg_advisory_unlock($1)", advisoryLockKey)
+	}()
 
-	applied := map[int]string{}
-	rows, err := conn.Query(ctx, "SELECT version, name FROM schema_migrations")
+	applied, err := appliedMigrations(ctx, conn)
 	if err != nil {
-		return 0, fmt.Errorf("migrate: read applied: %w", err)
-	}
-	for rows.Next() {
-		var v int
-		var n string
-		if err := rows.Scan(&v, &n); err != nil {
-			return 0, fmt.Errorf("migrate: scan applied: %w", err)
-		}
-		applied[v] = n
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("migrate: read applied: %w", err)
+		return 0, err
 	}
 
 	pending, err := load(fsys, applied)
@@ -69,6 +60,27 @@ func Migrate(ctx context.Context, conn *pgx.Conn, fsys fs.FS) (int, error) {
 		}
 	}
 	return len(pending), nil
+}
+
+// appliedMigrations reads schema_migrations as version → file name.
+func appliedMigrations(ctx context.Context, conn *pgx.Conn) (map[int]string, error) {
+	rows, err := conn.Query(ctx, "SELECT version, name FROM schema_migrations")
+	if err != nil {
+		return nil, fmt.Errorf("migrate: read applied: %w", err)
+	}
+	applied := map[int]string{}
+	for rows.Next() {
+		var v int
+		var n string
+		if err = rows.Scan(&v, &n); err != nil {
+			return nil, fmt.Errorf("migrate: scan applied: %w", err)
+		}
+		applied[v] = n
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("migrate: read applied: %w", err)
+	}
+	return applied, nil
 }
 
 // load reads and validates the migration files, returning the unapplied ones
@@ -125,13 +137,15 @@ func apply(ctx context.Context, conn *pgx.Conn, m migration) error {
 	if err != nil {
 		return fmt.Errorf("migrate: %s: begin: %w", m.name, err)
 	}
-	defer tx.Rollback(context.WithoutCancel(ctx))
+	// Rollback after a successful Commit is a no-op error by contract.
+	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
 	// Simple protocol: migration files hold multiple statements.
 	if _, err := tx.Exec(ctx, m.sql, pgx.QueryExecModeSimpleProtocol); err != nil {
 		return fmt.Errorf("migrate: %s: %w", m.name, err)
 	}
-	if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", m.version, m.name); err != nil {
+	if _, err := tx.Exec(ctx,
+		"INSERT INTO schema_migrations (version, name) VALUES ($1, $2)", m.version, m.name); err != nil {
 		return fmt.Errorf("migrate: %s: record: %w", m.name, err)
 	}
 	if err := tx.Commit(ctx); err != nil {

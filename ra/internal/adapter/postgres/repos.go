@@ -39,8 +39,12 @@ func NewRepos(pool *pgxpool.Pool) *Repos {
 	}
 }
 
+// NonceRepo implements port.NonceRepo on acme_nonces: a nonce is a row and
+// consuming it deletes the row.
 type NonceRepo struct{ pool *pgxpool.Pool }
 
+// Issue inserts a fresh 128-bit nonce, pruning expired rows first so the
+// table stays bounded without a sweeper.
 func (r NonceRepo) Issue(ctx context.Context, expiresAt time.Time) (domain.Nonce, error) {
 	value, err := rnd.Token()
 	if err != nil {
@@ -57,6 +61,8 @@ func (r NonceRepo) Issue(ctx context.Context, expiresAt time.Time) (domain.Nonce
 	return domain.Nonce{Value: value, ExpiresAt: expiresAt}, nil
 }
 
+// Consume deletes the nonce if still live; the row count is the single-use
+// verdict, so no transaction is needed.
 func (r NonceRepo) Consume(ctx context.Context, value string) (bool, error) {
 	tag, err := r.pool.Exec(ctx,
 		`DELETE FROM acme_nonces WHERE value = $1 AND expires_at > now()`, value)
@@ -66,8 +72,10 @@ func (r NonceRepo) Consume(ctx context.Context, value string) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+// EABRepo implements port.EABRepo on eab_credentials.
 type EABRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the credential with the HMAC key stored raw (bytea).
 func (r EABRepo) Create(ctx context.Context, cred domain.EABCredential) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO eab_credentials (key_id, hmac_key, subject, tier, expires_at)
@@ -79,6 +87,7 @@ func (r EABRepo) Create(ctx context.Context, cred domain.EABCredential) error {
 	return nil
 }
 
+// Get returns the credential, consumed or not; spending it is Consume's job.
 func (r EABRepo) Get(ctx context.Context, keyID string) (domain.EABCredential, error) {
 	var cred domain.EABCredential
 	var tier string
@@ -96,6 +105,8 @@ func (r EABRepo) Get(ctx context.Context, keyID string) (domain.EABCredential, e
 	return cred, nil
 }
 
+// Consume sets consumed_at where unset and unexpired; the row count is the
+// single-use verdict.
 func (r EABRepo) Consume(ctx context.Context, keyID string) (bool, error) {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE eab_credentials SET consumed_at = now()
@@ -106,8 +117,11 @@ func (r EABRepo) Consume(ctx context.Context, keyID string) (bool, error) {
 	return tag.RowsAffected() == 1, nil
 }
 
+// AccountRepo implements port.AccountRepo on acme_accounts; the account key
+// is stored as its JWK JSON.
 type AccountRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the account, marshaling the public key to a JWK.
 func (r AccountRepo) Create(ctx context.Context, acc domain.Account) error {
 	jwkJSON, err := (&jose.JSONWebKey{Key: acc.PublicKey}).MarshalJSON()
 	if err != nil {
@@ -123,10 +137,12 @@ func (r AccountRepo) Create(ctx context.Context, acc domain.Account) error {
 	return nil
 }
 
+// Get looks the account up by id.
 func (r AccountRepo) Get(ctx context.Context, id string) (domain.Account, error) {
 	return r.getBy(ctx, "id", id)
 }
 
+// GetByThumbprint looks the account up by its RFC 7638 thumbprint.
 func (r AccountRepo) GetByThumbprint(ctx context.Context, thumbprint string) (domain.Account, error) {
 	return r.getBy(ctx, "thumbprint", thumbprint)
 }
@@ -155,8 +171,11 @@ func (r AccountRepo) getBy(ctx context.Context, col, val string) (domain.Account
 	return acc, nil
 }
 
+// OrderRepo implements port.OrderRepo on acme_orders; identifiers are a
+// JSONB column and serial is NULL until issuance.
 type OrderRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the order.
 func (r OrderRepo) Create(ctx context.Context, o domain.Order) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO acme_orders (id, account_id, identifiers, state, csr, serial, expires_at, created_at)
@@ -168,6 +187,7 @@ func (r OrderRepo) Create(ctx context.Context, o domain.Order) error {
 	return nil
 }
 
+// Get reads the order; a NULL serial maps to "".
 func (r OrderRepo) Get(ctx context.Context, id string) (domain.Order, error) {
 	var o domain.Order
 	var state string
@@ -189,6 +209,7 @@ func (r OrderRepo) Get(ctx context.Context, id string) (domain.Order, error) {
 	return o, nil
 }
 
+// Update writes state, CSR and serial; NotFoundError if no row matched.
 func (r OrderRepo) Update(ctx context.Context, o domain.Order) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE acme_orders SET state = $2, csr = $3, serial = NULLIF($4, '') WHERE id = $1`,
@@ -202,8 +223,10 @@ func (r OrderRepo) Update(ctx context.Context, o domain.Order) error {
 	return nil
 }
 
+// AuthzRepo implements port.AuthzRepo on acme_authorizations.
 type AuthzRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the authorization; the identifier is a JSONB column.
 func (r AuthzRepo) Create(ctx context.Context, a domain.Authorization) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO acme_authorizations (id, order_id, identifier, status, expires_at)
@@ -215,6 +238,7 @@ func (r AuthzRepo) Create(ctx context.Context, a domain.Authorization) error {
 	return nil
 }
 
+// Get reads the authorization by id.
 func (r AuthzRepo) Get(ctx context.Context, id string) (domain.Authorization, error) {
 	row := r.pool.QueryRow(ctx,
 		`SELECT id, order_id, identifier, status, expires_at
@@ -222,6 +246,7 @@ func (r AuthzRepo) Get(ctx context.Context, id string) (domain.Authorization, er
 	return scanAuthz(row)
 }
 
+// ListByOrder reads the order's authorizations ordered by id.
 func (r AuthzRepo) ListByOrder(ctx context.Context, orderID string) ([]domain.Authorization, error) {
 	rows, err := r.pool.Query(ctx,
 		`SELECT id, order_id, identifier, status, expires_at
@@ -241,6 +266,7 @@ func (r AuthzRepo) ListByOrder(ctx context.Context, orderID string) ([]domain.Au
 	return out, rows.Err()
 }
 
+// Update writes the status; NotFoundError if no row matched.
 func (r AuthzRepo) Update(ctx context.Context, a domain.Authorization) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE acme_authorizations SET status = $2 WHERE id = $1`, a.ID, string(a.Status))
@@ -267,8 +293,10 @@ func scanAuthz(row pgx.Row) (domain.Authorization, error) {
 	return a, nil
 }
 
+// ChallengeRepo implements port.ChallengeRepo on acme_challenges.
 type ChallengeRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the challenge together with its key authorization.
 func (r ChallengeRepo) Create(ctx context.Context, c domain.Challenge) error {
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO acme_challenges (id, authz_id, type, token, key_authorization, status, validated_at)
@@ -280,10 +308,13 @@ func (r ChallengeRepo) Create(ctx context.Context, c domain.Challenge) error {
 	return nil
 }
 
+// Get reads the challenge by id.
 func (r ChallengeRepo) Get(ctx context.Context, id string) (domain.Challenge, error) {
 	return r.getBy(ctx, "id", id)
 }
 
+// GetByAuthz reads the authorization's challenge (exactly one per
+// authorization).
 func (r ChallengeRepo) GetByAuthz(ctx context.Context, authzID string) (domain.Challenge, error) {
 	return r.getBy(ctx, "authz_id", authzID)
 }
@@ -306,6 +337,7 @@ func (r ChallengeRepo) getBy(ctx context.Context, col, val string) (domain.Chall
 	return c, nil
 }
 
+// Update writes status and validated_at; NotFoundError if no row matched.
 func (r ChallengeRepo) Update(ctx context.Context, c domain.Challenge) error {
 	tag, err := r.pool.Exec(ctx,
 		`UPDATE acme_challenges SET status = $2, validated_at = $3 WHERE id = $1`,
@@ -319,11 +351,15 @@ func (r ChallengeRepo) Update(ctx context.Context, c domain.Challenge) error {
 	return nil
 }
 
+// CertificateRepo implements port.CertificateRepo on certificates; device_id
+// stays NULL while Phase 1 issues without a Device.
 type CertificateRepo struct{ pool *pgxpool.Pool }
 
+// Create inserts the index record; an empty DeviceID is stored as NULL.
 func (r CertificateRepo) Create(ctx context.Context, c domain.Certificate) error {
 	_, err := r.pool.Exec(ctx,
-		`INSERT INTO certificates (serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason)
+		`INSERT INTO certificates
+		   (serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason)
 		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9)`,
 		c.Serial, c.Subject, string(c.Tier), c.PolicyOID, c.DeviceID, c.NotAfter,
 		string(c.Status), c.RevokedAt, c.RevocationReason)
@@ -333,6 +369,7 @@ func (r CertificateRepo) Create(ctx context.Context, c domain.Certificate) error
 	return nil
 }
 
+// Get reads the record by serial; a NULL device_id maps to "".
 func (r CertificateRepo) Get(ctx context.Context, serial string) (domain.Certificate, error) {
 	var c domain.Certificate
 	var tier, status string
@@ -340,7 +377,8 @@ func (r CertificateRepo) Get(ctx context.Context, serial string) (domain.Certifi
 	err := r.pool.QueryRow(ctx,
 		`SELECT serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason
 		 FROM certificates WHERE serial = $1`, serial).
-		Scan(&c.Serial, &c.Subject, &tier, &c.PolicyOID, &deviceID, &c.NotAfter, &status, &c.RevokedAt, &c.RevocationReason)
+		Scan(&c.Serial, &c.Subject, &tier, &c.PolicyOID, &deviceID, &c.NotAfter,
+			&status, &c.RevokedAt, &c.RevocationReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Certificate{}, port.NotFoundError{Entity: "certificate"}
 	}

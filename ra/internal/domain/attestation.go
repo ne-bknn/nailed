@@ -10,7 +10,7 @@ const (
 	// emit WebAuthn. Linux and Windows.
 	AttestTPM AttestationFormat = "tpm"
 	// AttestAppleAppAttest is the "apple-appattest" format emitted by
-	// DCAppAttestService, verified to Apple's App Attest root. macOS.
+	// DCAppAttestService and verified to Apple's App Attest root (macOS).
 	AttestAppleAppAttest AttestationFormat = "apple-appattest"
 )
 

@@ -56,14 +56,14 @@ func Create(open Opener, pin []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer t.Close()
+	defer func() { _ = t.Close() }()
 
 	var opts []keyfile.TPMKeyOption
 	if len(pin) > 0 {
 		opts = append(opts, keyfile.WithUserAuth(pin))
 	}
 
-	key, err := keyfile.NewLoadableKey(t, tpm2.TPMAlgECC, 256, nil /*ownerAuth*/, opts...)
+	key, err := keyfile.NewLoadableKey(t, tpm2.TPMAlgECC, 256, nil /* ownerAuth */, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("create tpm key: %w", err)
 	}
@@ -77,7 +77,7 @@ func Create(open Opener, pin []byte) ([]byte, error) {
 
 // Sign signs a 32-byte SHA-256 digest with the key in keyPEM and returns the
 // signature ASN.1 DER-encoded (ECDSA-Sig-Value), which is what the PKCS#11
-// module expects. auth is the key's PIN, or nil for a no-auth key.
+// module expects. Auth is the key's PIN, or nil for a no-auth key.
 //
 // SignASN1 derives the SRK, loads the leaf, applies auth, signs, and flushes
 // every transient handle internally, so this function holds no TPM state.
@@ -94,12 +94,12 @@ func Sign(open Opener, keyPEM, digest, auth []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer t.Close()
+	defer func() { _ = t.Close() }()
 
 	sess := keyfile.NewTPMSession(t)
 	// The final argument is the key algorithm (TPMAlgECC), not the signature
 	// scheme; SignASN1 selects ECDSA for ECC keys internally.
-	sig, err := keyfile.SignASN1(sess, key, nil /*ownerAuth*/, auth, digest, tpm2.TPMAlgSHA256, tpm2.TPMAlgECC)
+	sig, err := keyfile.SignASN1(sess, key, nil /* ownerAuth */, auth, digest, tpm2.TPMAlgSHA256, tpm2.TPMAlgECC)
 	if err != nil {
 		return nil, fmt.Errorf("tpm sign: %w", err)
 	}
@@ -135,7 +135,7 @@ func PublicKey(keyPEM []byte) (*ecdsa.PublicKey, error) {
 }
 
 // CreateCSR builds and signs a PKCS#10 certificate request for the key in
-// keyPEM, returning it DER-encoded. auth is the PIN, or nil for a no-auth key.
+// keyPEM, returning it DER-encoded. Auth is the PIN, or nil for a no-auth key.
 // The signature is produced by the TPM via a crypto.Signer that uses the
 // open connection for the single Sign call made by CreateCertificateRequest.
 func CreateCSR(open Opener, keyPEM, auth []byte, tmpl *x509.CertificateRequest) ([]byte, error) {
@@ -148,7 +148,7 @@ func CreateCSR(open Opener, keyPEM, auth []byte, tmpl *x509.CertificateRequest) 
 	if err != nil {
 		return nil, err
 	}
-	defer t.Close()
+	defer func() { _ = t.Close() }()
 
 	signer := keyfile.NewTPMKeySigner(
 		key,

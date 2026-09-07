@@ -13,7 +13,6 @@ package main
 import "C"
 
 import (
-	"crypto/elliptic"
 	"errors"
 	"sync"
 	"unsafe"
@@ -34,16 +33,16 @@ const (
 )
 
 var (
-	mgr     *identity.Manager
-	mgrErr  error
-	mgrOnce sync.Once
+	mgr        *identity.Manager
+	errOpenMgr error
+	mgrOnce    sync.Once
 )
 
 // manager lazily opens the identity Manager against the real TPM and the store
 // at $NAILED_HOME (or the default location).
 func manager() (*identity.Manager, error) {
-	mgrOnce.Do(func() { mgr, mgrErr = identity.Open("") })
-	return mgr, mgrErr
+	mgrOnce.Do(func() { mgr, errOpenMgr = identity.Open("") })
+	return mgr, errOpenMgr
 }
 
 // copyOut writes data into out[:outMax] and returns its length, or
@@ -95,7 +94,8 @@ func nailed_tpm_login(pin *C.uchar, pinLen C.int) C.int {
 		return rcNoIdentity
 	}
 	p := C.GoBytes(unsafe.Pointer(pin), pinLen)
-	if err := m.Login(p); err != nil {
+	err = m.Login(p)
+	if err != nil {
 		return rcPINIncorrect
 	}
 	return rcOK
@@ -147,7 +147,10 @@ func nailed_tpm_pubkey(out *C.uchar, outMax C.int) C.int {
 	if err != nil {
 		return rcNoIdentity
 	}
-	point := elliptic.Marshal(pub.Curve, pub.X, pub.Y)
+	point, err := pub.Bytes()
+	if err != nil {
+		return rcNoIdentity
+	}
 	return copyOut(point, out, outMax)
 }
 

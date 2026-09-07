@@ -26,7 +26,7 @@ func TestLogin(t *testing.T) {
 	const code = "test-auth-code"
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer":                 issuer,
 			"authorization_endpoint": issuer + "/auth",
@@ -47,6 +47,7 @@ func TestLogin(t *testing.T) {
 			return
 		}
 		v := url.Values{"code": {code}, "state": {q.Get("state")}}
+		//nolint:gosec // G710: test IdP echoes the redirect_uri it was given, simulating the real OAuth redirect
 		http.Redirect(w, r, redirect.String()+"?"+v.Encode(), http.StatusFound)
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
@@ -78,9 +79,10 @@ func TestLogin(t *testing.T) {
 		// callback.
 		OpenURL: func(u string) error {
 			go func() {
+				//nolint:gosec // G107: test's stand-in browser fetches the loopback URL Login itself built
 				resp, err := http.Get(u)
 				if err == nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 				}
 			}()
 			return nil
@@ -102,7 +104,7 @@ func TestLoginRejectsTamperedState(t *testing.T) {
 
 	var issuer string
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer":                 issuer,
 			"authorization_endpoint": issuer + "/auth",
@@ -112,6 +114,7 @@ func TestLoginRejectsTamperedState(t *testing.T) {
 	mux.HandleFunc("GET /auth", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		v := url.Values{"code": {"c"}, "state": {"attacker-controlled"}}
+		//nolint:gosec // G710: test IdP echoes the redirect_uri it was given, simulating the real OAuth redirect
 		http.Redirect(w, r, q.Get("redirect_uri")+"?"+v.Encode(), http.StatusFound)
 	})
 
@@ -125,9 +128,10 @@ func TestLoginRejectsTamperedState(t *testing.T) {
 		Out:      io.Discard,
 		OpenURL: func(u string) error {
 			go func() {
+				//nolint:gosec // G107: test's stand-in browser fetches the loopback URL Login itself built
 				resp, err := http.Get(u)
 				if err == nil {
-					resp.Body.Close()
+					_ = resp.Body.Close()
 				}
 			}()
 			return nil

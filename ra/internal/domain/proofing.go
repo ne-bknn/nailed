@@ -5,6 +5,8 @@ import "time"
 // ProofingOutcome is the result an officer records for an in-person verification.
 type ProofingOutcome string
 
+// Proofing outcomes. Only ProofingApproved advances the device to
+// ProofingVerified; a rejection is recorded but changes nothing.
 const (
 	ProofingApproved ProofingOutcome = "approved"
 	ProofingRejected ProofingOutcome = "rejected"

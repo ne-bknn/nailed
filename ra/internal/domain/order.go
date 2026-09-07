@@ -30,6 +30,7 @@ type Identifier struct {
 //	   +----------+-----------+--> invalid
 type OrderState string
 
+// Order states; legal moves are in orderTransitions.
 const (
 	OrderPending    OrderState = "pending"
 	OrderReady      OrderState = "ready"
@@ -75,7 +76,7 @@ func (o *Order) TransitionTo(next OrderState) error {
 
 // HardwareModule returns the required hardware-module identifier, or false if
 // the order is malformed (it must carry exactly one).
-func (o Order) HardwareModule() (Identifier, bool) {
+func (o *Order) HardwareModule() (Identifier, bool) {
 	for _, id := range o.Identifiers {
 		if id.Type == IdentifierHardwareModule {
 			return id, true

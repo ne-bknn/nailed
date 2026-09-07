@@ -27,6 +27,15 @@ import (
 	"github.com/ne-bknn/nailed/ra/migrations"
 )
 
+const (
+	// Bound on how long a client may dribble request headers.
+	readHeaderTimeout = 5 * time.Second
+	// Grace period for in-flight requests after a termination signal.
+	shutdownTimeout = 10 * time.Second
+	// Bound on the backend probes of one /healthz call.
+	healthTimeout = 5 * time.Second
+)
+
 func main() {
 	if err := run(); err != nil {
 		slog.Error("ra exited", "err", err)
@@ -47,13 +56,8 @@ func run() error {
 	if cfg.PostgresDSN == "" {
 		slog.Warn("postgres disabled: RA_POSTGRES_DSN empty")
 	} else {
-		n, err := migrate(ctx, cfg.PostgresDSN)
-		if err != nil {
+		if pool, err = openPostgres(ctx, cfg.PostgresDSN); err != nil {
 			return err
-		}
-		slog.Info("postgres migrated", "applied", n)
-		if pool, err = pgxpool.New(ctx, cfg.PostgresDSN); err != nil {
-			return fmt.Errorf("postgres pool: %w", err)
 		}
 		defer pool.Close()
 	}
@@ -61,54 +65,17 @@ func run() error {
 	var bao *api.Client
 	if cfg.OpenBao.Addr == "" {
 		slog.Warn("openbao disabled: RA_OPENBAO_ADDR empty")
-	} else {
-		apiCfg := api.DefaultConfig()
-		apiCfg.Address = cfg.OpenBao.Addr
-		if bao, err = api.NewClient(apiCfg); err != nil {
-			return fmt.Errorf("openbao client: %w", err)
-		}
-		if cfg.OpenBao.Token != "" {
-			bao.SetToken(cfg.OpenBao.Token)
-		} else if err := openbao.LoginAppRole(ctx, bao, cfg.OpenBao.RoleID, cfg.OpenBao.SecretID); err != nil {
-			return err
-		}
-		slog.Info("openbao connected", "addr", cfg.OpenBao.Addr, "mount", cfg.OpenBao.Mount)
+	} else if bao, err = connectOpenBao(ctx, cfg.OpenBao); err != nil {
+		return err
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", healthz(pool, bao))
-
-	// The ACME + portal surface needs every backend; run health-only when one
-	// is missing so partial deployments stay inspectable.
-	switch {
-	case pool == nil || bao == nil:
-		slog.Warn("acme api disabled: needs postgres and openbao")
-	case cfg.OIDC.Issuer == "":
-		slog.Warn("acme api disabled: RA_OIDC_ISSUER empty")
-	default:
-		verifier, err := oidc.New(ctx, cfg.OIDC.Issuer, cfg.OIDC.ClientID)
-		if err != nil {
-			return err
-		}
-		// PHASE 1: attestation is stubbed — every device-attest-01 challenge
-		// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
-		slog.Warn("STUB challenge validator active: device attestation is NOT verified")
-		a := app.New(app.Config{
-			ExternalURL:  cfg.ExternalURL,
-			OIDCIssuer:   cfg.OIDC.Issuer,
-			OIDCClientID: cfg.OIDC.ClientID,
-		}, app.Deps{
-			Pool:      pool,
-			CA:        openbao.New(bao, cfg.OpenBao.Mount),
-			Verifier:  verifier,
-			Validator: service.StubChallengeValidator{},
-		})
-		mux.Handle("/acme/", a.Handler())
-		mux.Handle("/portal/", a.Handler())
-		slog.Info("acme api enabled", "external_url", cfg.ExternalURL)
+	if err := mountACME(ctx, mux, cfg, pool, bao); err != nil {
+		return err
 	}
 
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
 	slog.Info("listening", "addr", cfg.HTTPAddr)
@@ -118,9 +85,79 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// openPostgres applies pending migrations, then opens the pool the repos run
+// on.
+func openPostgres(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+	n, err := migrate(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "postgres migrated", "applied", n)
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return nil, fmt.Errorf("postgres pool: %w", err)
+	}
+	return pool, nil
+}
+
+// connectOpenBao builds the API client and authenticates it: a static token
+// when given, AppRole otherwise (PLAN.md §7).
+func connectOpenBao(ctx context.Context, cfg config.OpenBao) (*api.Client, error) {
+	apiCfg := api.DefaultConfig()
+	apiCfg.Address = cfg.Addr
+	bao, err := api.NewClient(apiCfg)
+	if err != nil {
+		return nil, fmt.Errorf("openbao client: %w", err)
+	}
+	if cfg.Token != "" {
+		bao.SetToken(cfg.Token)
+	} else if err := openbao.LoginAppRole(ctx, bao, cfg.RoleID, cfg.SecretID); err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "openbao connected", "addr", cfg.Addr, "mount", cfg.Mount)
+	return bao, nil
+}
+
+// mountACME wires the ACME + portal surface onto mux. It needs every backend;
+// with one missing the RA runs health-only so partial deployments stay
+// inspectable.
+func mountACME(
+	ctx context.Context, mux *http.ServeMux, cfg config.Config, pool *pgxpool.Pool, bao *api.Client,
+) error {
+	switch {
+	case pool == nil || bao == nil:
+		slog.WarnContext(ctx, "acme api disabled: needs postgres and openbao")
+		return nil
+	case cfg.OIDC.Issuer == "":
+		slog.WarnContext(ctx, "acme api disabled: RA_OIDC_ISSUER empty")
+		return nil
+	}
+	verifier, err := oidc.New(ctx, cfg.OIDC.Issuer, cfg.OIDC.ClientID)
+	if err != nil {
+		return err
+	}
+	// PHASE 1: attestation is stubbed — every device-attest-01 challenge
+	// is accepted unverified (PLAN.md §10). Do not deploy beyond a lab.
+	slog.WarnContext(ctx, "STUB challenge validator active: device attestation is NOT verified")
+	a := app.New(app.Config{
+		ExternalURL:  cfg.ExternalURL,
+		OIDCIssuer:   cfg.OIDC.Issuer,
+		OIDCClientID: cfg.OIDC.ClientID,
+	}, app.Deps{
+		Pool:      pool,
+		CA:        openbao.New(bao, cfg.OpenBao.Mount),
+		Verifier:  verifier,
+		Validator: service.StubChallengeValidator{},
+	})
+	mux.Handle("/acme/", a.Handler())
+	mux.Handle("/portal/", a.Handler())
+	slog.InfoContext(ctx, "acme api enabled", "external_url", cfg.ExternalURL)
+	return nil
 }
 
 func migrate(ctx context.Context, dsn string) (int, error) {
@@ -128,7 +165,7 @@ func migrate(ctx context.Context, dsn string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("postgres connect: %w", err)
 	}
-	defer conn.Close(context.WithoutCancel(ctx))
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	return postgres.Migrate(ctx, conn, migrations.FS)
 }
 
@@ -136,50 +173,53 @@ func migrate(ctx context.Context, dsn string) (int, error) {
 // such; any enabled component failing turns the response 503.
 func healthz(pool *pgxpool.Pool, bao *api.Client) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
 		defer cancel()
 
-		components := map[string]string{}
-		healthy := true
-
-		switch {
-		case pool == nil:
-			components["postgres"] = "disabled"
-		default:
-			if err := pool.Ping(ctx); err != nil {
-				components["postgres"] = "error: " + err.Error()
-				healthy = false
-			} else {
-				components["postgres"] = "ok"
-			}
-		}
-
-		switch {
-		case bao == nil:
-			components["openbao"] = "disabled"
-		default:
-			resp, err := bao.Sys().HealthWithContext(ctx)
-			switch {
-			case err != nil:
-				components["openbao"] = "error: " + err.Error()
-				healthy = false
-			case resp.Sealed:
-				components["openbao"] = "error: sealed"
-				healthy = false
-			default:
-				components["openbao"] = "ok"
-			}
-		}
+		pgStatus, pgOK := postgresHealth(ctx, pool)
+		baoStatus, baoOK := openbaoHealth(ctx, bao)
+		components := map[string]string{"postgres": pgStatus, "openbao": baoStatus}
 
 		w.Header().Set("Content-Type", "application/json")
 		status := "ok"
-		if !healthy {
+		if !pgOK || !baoOK {
 			status = "degraded"
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		if err := json.NewEncoder(w).Encode(map[string]any{
 			"status":     status,
 			"components": components,
-		})
+		}); err != nil {
+			slog.ErrorContext(r.Context(), "healthz: write response", "err", err)
+		}
+	}
+}
+
+// postgresHealth is the /healthz line for Postgres: "disabled", "ok" or
+// "error: ...", plus whether it counts as healthy.
+func postgresHealth(ctx context.Context, pool *pgxpool.Pool) (string, bool) {
+	if pool == nil {
+		return "disabled", true
+	}
+	if err := pool.Ping(ctx); err != nil {
+		return "error: " + err.Error(), false
+	}
+	return "ok", true
+}
+
+// openbaoHealth is the /healthz line for OpenBao; a sealed instance is an
+// error since it cannot sign.
+func openbaoHealth(ctx context.Context, bao *api.Client) (string, bool) {
+	if bao == nil {
+		return "disabled", true
+	}
+	resp, err := bao.Sys().HealthWithContext(ctx)
+	switch {
+	case err != nil:
+		return "error: " + err.Error(), false
+	case resp.Sealed:
+		return "error: sealed", false
+	default:
+		return "ok", true
 	}
 }

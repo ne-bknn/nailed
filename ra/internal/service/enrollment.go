@@ -103,7 +103,9 @@ func (s *Enrollment) promoteOrder(ctx context.Context, orderID string) error {
 // Finalize checks the CSR, signs via the CA under the account's tier profile,
 // persists the certificate index, and completes the order. Phase 2 adds the
 // CSR-key == attested-key check here (PLAN.md §8 step 7).
-func (s *Enrollment) Finalize(ctx context.Context, orderID string, acc domain.Account, csrDER []byte) (domain.Order, error) {
+func (s *Enrollment) Finalize(
+	ctx context.Context, orderID string, acc domain.Account, csrDER []byte,
+) (domain.Order, error) {
 	order, err := s.Orders.Get(ctx, orderID)
 	if err != nil {
 		return domain.Order{}, err
@@ -119,7 +121,7 @@ func (s *Enrollment) Finalize(ctx context.Context, orderID string, acc domain.Ac
 	if err != nil {
 		return domain.Order{}, fmt.Errorf("%w: %w", ErrBadCSR, err)
 	}
-	if err := csr.CheckSignature(); err != nil {
+	if err = csr.CheckSignature(); err != nil {
 		return domain.Order{}, fmt.Errorf("%w: %w", ErrBadCSR, err)
 	}
 
@@ -128,11 +130,13 @@ func (s *Enrollment) Finalize(ctx context.Context, orderID string, acc domain.Ac
 		return domain.Order{}, err
 	}
 
-	if err := order.TransitionTo(domain.OrderProcessing); err != nil {
+	err = order.TransitionTo(domain.OrderProcessing)
+	if err != nil {
 		return domain.Order{}, err
 	}
 	order.CSR = csrDER
-	if err := s.Orders.Update(ctx, order); err != nil {
+	err = s.Orders.Update(ctx, order)
+	if err != nil {
 		return domain.Order{}, err
 	}
 

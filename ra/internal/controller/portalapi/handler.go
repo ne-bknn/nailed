@@ -16,6 +16,8 @@ import (
 	"github.com/ne-bknn/nailed/ra/internal/service"
 )
 
+// Handler serves the portal routes. It is the only surface that sees ID
+// tokens; ACME never does.
 type Handler struct {
 	Verifier    port.IdentityVerifier
 	Binding     *service.AccountBinding
@@ -36,10 +38,12 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // what any relying-party client of the IdP already knows.
 func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	if err := json.NewEncoder(w).Encode(map[string]string{
 		"issuer":    h.OIDCIssuer,
 		"client_id": h.OIDCClientID,
-	})
+	}); err != nil {
+		slog.ErrorContext(r.Context(), "portal: write config", "err", err)
+	}
 }
 
 // mintEAB exchanges a Bearer ID token for an EAB credential (PLAN.md §8
@@ -60,7 +64,7 @@ func (h *Handler) mintEAB(w http.ResponseWriter, r *http.Request) {
 	var payload struct {
 		Tier string `json:"tier"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&payload); err != nil {
+	if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&payload); err != nil {
 		httpError(w, http.StatusBadRequest, "cannot parse request")
 		return
 	}
@@ -84,15 +88,21 @@ func (h *Handler) mintEAB(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	_ = json.NewEncoder(w).Encode(map[string]string{
+	if err = json.NewEncoder(w).Encode(map[string]string{
 		"key_id":    cred.KeyID,
 		"hmac_key":  base64.RawURLEncoding.EncodeToString(cred.HMACKey),
 		"directory": h.ExternalURL + "/acme/" + string(tier) + "/directory",
-	})
+	}); err != nil {
+		slog.ErrorContext(r.Context(), "portal: write eab", "err", err)
+	}
 }
 
+// httpError writes a JSON error body. The status line is already out when
+// encoding can fail, so a failure is only logged.
 func httpError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": msg})
+	if err := json.NewEncoder(w).Encode(map[string]string{"error": msg}); err != nil {
+		slog.Error("portal: write error response", "status", status, "err", err)
+	}
 }

@@ -1,6 +1,7 @@
 package enroll
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,7 +12,7 @@ import (
 
 func TestFetchPortalConfig(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /portal/config", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /portal/config", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer": "https://idp.corp.test", "client_id": "nailed",
 		})
@@ -56,7 +57,7 @@ func TestMintEAB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MintEAB: %v", err)
 	}
-	if eab.KeyID != "kid-1" || string(eab.HMACKey) != string(hmac) ||
+	if eab.KeyID != "kid-1" || !bytes.Equal(eab.HMACKey, hmac) ||
 		eab.Directory != "https://ra.corp.test/acme/tier1/directory" {
 		t.Fatalf("eab = %+v", eab)
 	}

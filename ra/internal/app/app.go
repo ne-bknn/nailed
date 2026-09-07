@@ -1,5 +1,5 @@
 // Package app composes the RA (PLAN.md §4): repos → services → controllers
-// into one http.Handler. cmd/ra and the e2e test build the same app.
+// into one http.Handler. Both cmd/ra and the e2e test build the same app.
 package app
 
 import (
@@ -36,20 +36,29 @@ type Deps struct {
 	Now       func() time.Time
 }
 
+// App is the composed RA: one mux carrying the ACME and portal routes.
 type App struct {
 	mux *http.ServeMux
 }
 
+// Defaults for zero Config durations. The EAB and nonce windows are short by
+// design (PLAN.md §9); an order outlives one enrollment attempt.
+const (
+	defaultEABTTL   = 10 * time.Minute
+	defaultNonceTTL = 5 * time.Minute
+	defaultOrderTTL = time.Hour
+)
+
 // New wires the full RA request path.
 func New(cfg Config, deps Deps) *App {
 	if cfg.EABTTL == 0 {
-		cfg.EABTTL = 10 * time.Minute
+		cfg.EABTTL = defaultEABTTL
 	}
 	if cfg.NonceTTL == 0 {
-		cfg.NonceTTL = 5 * time.Minute
+		cfg.NonceTTL = defaultNonceTTL
 	}
 	if cfg.OrderTTL == 0 {
-		cfg.OrderTTL = time.Hour
+		cfg.OrderTTL = defaultOrderTTL
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now

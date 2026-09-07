@@ -64,7 +64,8 @@ func FromEnv() (Config, error) {
 	if cfg.OpenBao.Addr != "" {
 		hasAppRole := cfg.OpenBao.RoleID != "" && cfg.OpenBao.SecretID != ""
 		if !hasAppRole && cfg.OpenBao.Token == "" {
-			return Config{}, errors.New("config: RA_OPENBAO_ADDR set but neither approle credentials nor RA_OPENBAO_TOKEN given")
+			return Config{}, errors.New(
+				"config: RA_OPENBAO_ADDR set but neither approle credentials nor RA_OPENBAO_TOKEN given")
 		}
 	}
 	return cfg, nil

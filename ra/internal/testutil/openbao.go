@@ -58,6 +58,12 @@ func NewBaoClient(t *testing.T, addr, token string) *api.Client {
 	return c
 }
 
+// OpenBao request parameters shared by several PKI setup calls.
+const (
+	paramKeyType = "key_type"
+	paramTTL     = "ttl"
+)
+
 // SetupPKI provisions the PLAN.md §7 hierarchy on mounts pki (root) and
 // pki_int (issuing): root → intermediate, one role per tier with its policy
 // OID, CRL config. Returns the root CA certificate PEM.
@@ -79,34 +85,34 @@ func SetupPKI(t *testing.T, ctx context.Context, c *api.Client, tierOIDs map[str
 		t.Fatalf("mount pki_int: %v", err)
 	}
 
-	rootResp := BaoWrite(t, ctx, c, "pki/root/generate/internal", map[string]interface{}{
+	rootResp := BaoWrite(t, ctx, c, "pki/root/generate/internal", map[string]any{
 		"common_name": "nailed Test Root CA",
-		"key_type":    "ec",
+		paramKeyType:  "ec",
 		"key_bits":    256,
-		"ttl":         "87600h",
+		paramTTL:      "87600h",
 	})
-	rootPEM := rootResp.Data["certificate"].(string)
+	rootPEM := dataString(t, rootResp, "certificate")
 
-	csrResp := BaoWrite(t, ctx, c, "pki_int/intermediate/generate/internal", map[string]interface{}{
+	csrResp := BaoWrite(t, ctx, c, "pki_int/intermediate/generate/internal", map[string]any{
 		"common_name": "nailed Test Issuing CA",
-		"key_type":    "ec",
+		paramKeyType:  "ec",
 		"key_bits":    256,
 	})
-	intResp := BaoWrite(t, ctx, c, "pki/root/sign-intermediate", map[string]interface{}{
-		"csr": csrResp.Data["csr"].(string),
-		"ttl": "43800h",
+	intResp := BaoWrite(t, ctx, c, "pki/root/sign-intermediate", map[string]any{
+		"csr":    dataString(t, csrResp, "csr"),
+		paramTTL: "43800h",
 	})
 	// Set the full chain so cert/ca_chain serves intermediate + root.
-	BaoWrite(t, ctx, c, "pki_int/intermediate/set-signed", map[string]interface{}{
-		"certificate": intResp.Data["certificate"].(string) + "\n" + rootPEM,
+	BaoWrite(t, ctx, c, "pki_int/intermediate/set-signed", map[string]any{
+		"certificate": dataString(t, intResp, "certificate") + "\n" + rootPEM,
 	})
 
 	for role, oid := range tierOIDs {
-		BaoWrite(t, ctx, c, "pki_int/roles/"+role, map[string]interface{}{
+		BaoWrite(t, ctx, c, "pki_int/roles/"+role, map[string]any{
 			"allow_any_name":      true,
 			"enforce_hostnames":   false,
-			"key_type":            "any",
-			"ttl":                 "24h",
+			paramKeyType:          "any",
+			paramTTL:              "24h",
 			"max_ttl":             "72h",
 			"key_usage":           []string{"DigitalSignature"},
 			"ext_key_usage":       []string{"ClientAuth"},
@@ -118,10 +124,10 @@ func SetupPKI(t *testing.T, ctx context.Context, c *api.Client, tierOIDs map[str
 		})
 	}
 
-	BaoWrite(t, ctx, c, "pki_int/config/crl", map[string]interface{}{
+	BaoWrite(t, ctx, c, "pki_int/config/crl", map[string]any{
 		"expiry": "24h", "ocsp_disable": true,
 	})
-	BaoWrite(t, ctx, c, "pki_int/config/urls", map[string]interface{}{
+	BaoWrite(t, ctx, c, "pki_int/config/urls", map[string]any{
 		"crl_distribution_points": []string{"http://crl.nailed.test/crl.der"},
 		"issuing_certificates":    []string{"http://ra.nailed.test/ca"},
 	})
@@ -130,11 +136,24 @@ func SetupPKI(t *testing.T, ctx context.Context, c *api.Client, tierOIDs map[str
 }
 
 // BaoWrite is a fatal-on-error logical write.
-func BaoWrite(t *testing.T, ctx context.Context, c *api.Client, path string, data map[string]interface{}) *api.Secret {
+func BaoWrite(t *testing.T, ctx context.Context, c *api.Client, path string, data map[string]any) *api.Secret {
 	t.Helper()
 	secret, err := c.Logical().WriteWithContext(ctx, path, data)
 	if err != nil {
 		t.Fatalf("write %s: %v", path, err)
 	}
 	return secret
+}
+
+// dataString is a fatal-on-missing string field of a response.
+func dataString(t *testing.T, secret *api.Secret, key string) string {
+	t.Helper()
+	if secret == nil || secret.Data == nil {
+		t.Fatalf("response has no data, want field %q", key)
+	}
+	v, ok := secret.Data[key].(string)
+	if !ok {
+		t.Fatalf("response field %q is %T, want string", key, secret.Data[key])
+	}
+	return v
 }
