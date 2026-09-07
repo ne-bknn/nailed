@@ -91,7 +91,7 @@ func (h *Handler) listCertificates(w http.ResponseWriter, r *http.Request) {
 	for i := range certs {
 		out = append(out, toCertificateDTO(&certs[i]))
 	}
-	writeJSON(w, r, http.StatusOK, out)
+	writeJSON(w, r, out)
 }
 
 // revokeReason reads the optional {reason} body; absent means unspecified.
@@ -126,7 +126,7 @@ func (h *Handler) revokeCertificate(w http.ResponseWriter, r *http.Request) {
 		revocationError(w, r, err)
 		return
 	}
-	writeJSON(w, r, http.StatusOK, toCertificateDTO(&cert))
+	writeJSON(w, r, toCertificateDTO(&cert))
 }
 
 // revokeDevice is POST /portal/devices/{id}/revoke: owner only; answers
@@ -148,7 +148,7 @@ func (h *Handler) revokeDevice(w http.ResponseWriter, r *http.Request) {
 	if serials == nil {
 		serials = []string{}
 	}
-	writeJSON(w, r, http.StatusOK, map[string][]string{"revoked": serials})
+	writeJSON(w, r, map[string][]string{"revoked": serials})
 }
 
 // revocationError maps RevocationService errors to HTTP statuses.
@@ -169,12 +169,11 @@ func revocationError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// writeJSON sends body with the given status; a failure after the status
-// line is out is only logged.
-func writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
+// writeJSON sends a 200 JSON body that must not be cached; a failure after
+// the status line is out is only logged.
+func writeJSON(w http.ResponseWriter, r *http.Request, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.ErrorContext(r.Context(), "portal: write response", "path", r.URL.Path, "err", err)
 	}

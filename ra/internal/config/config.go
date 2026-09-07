@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -28,6 +29,36 @@ type Config struct {
 	// ARIExplanationURL is the optional RFC 9773 explanationURL served with
 	// renewal information (RA_ARI_EXPLANATION_URL).
 	ARIExplanationURL string
+	Attest            Attest
+}
+
+// Attestation modes (RA_ATTESTATION, docs/ATTESTATION.md §6).
+const (
+	// AttestStrict verifies every device-attest-01 response.
+	AttestStrict = "strict"
+	// AttestStub accepts unverified responses and logs a warning on each;
+	// lab use only.
+	AttestStub = "stub"
+)
+
+// Attest is the attestation configuration (docs/ATTESTATION.md §6).
+type Attest struct {
+	// Mode is AttestStrict (default) or AttestStub.
+	Mode string
+	// TPMRoots is a PEM bundle file or directory of TPM vendor EK roots
+	// (RA_ATTEST_TPM_ROOTS).
+	TPMRoots string
+	// AKRoots is a PEM bundle file or directory for optional tpm-statement
+	// x5c chains (RA_ATTEST_AK_ROOTS).
+	AKRoots string
+	// AppleRoot overrides the embedded Apple App Attest root with a PEM
+	// file (RA_ATTEST_APPLE_ROOT).
+	AppleRoot string
+	// AppleAppID is <teamID>.<bundleID> (RA_ATTEST_APPLE_APP_ID).
+	AppleAppID string
+	// AppleDevelopment accepts the appattestdevelop AAGUID
+	// (RA_ATTEST_APPLE_DEVELOPMENT=true).
+	AppleDevelopment bool
 }
 
 // CRL is the CRL distribution cache (docs/ATTESTATION.md §5, §6).
@@ -86,6 +117,13 @@ func FromEnv() (Config, error) {
 			CachePath: envOrPresent("RA_CRL_CACHE_PATH", DefaultCRLCachePath),
 		},
 		ARIExplanationURL: os.Getenv("RA_ARI_EXPLANATION_URL"),
+		Attest: Attest{
+			Mode:       envOr("RA_ATTESTATION", AttestStrict),
+			TPMRoots:   os.Getenv("RA_ATTEST_TPM_ROOTS"),
+			AKRoots:    os.Getenv("RA_ATTEST_AK_ROOTS"),
+			AppleRoot:  os.Getenv("RA_ATTEST_APPLE_ROOT"),
+			AppleAppID: os.Getenv("RA_ATTEST_APPLE_APP_ID"),
+		},
 	}
 	refresh, err := envDuration("RA_CRL_REFRESH", DefaultCRLRefresh)
 	if err != nil {
@@ -98,6 +136,17 @@ func FromEnv() (Config, error) {
 			return Config{}, errors.New(
 				"config: RA_OPENBAO_ADDR set but neither approle credentials nor RA_OPENBAO_TOKEN given")
 		}
+	}
+	if cfg.Attest.Mode != AttestStrict && cfg.Attest.Mode != AttestStub {
+		return Config{}, fmt.Errorf("config: RA_ATTESTATION must be %q or %q, got %q",
+			AttestStrict, AttestStub, cfg.Attest.Mode)
+	}
+	if v := os.Getenv("RA_ATTEST_APPLE_DEVELOPMENT"); v != "" {
+		dev, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: RA_ATTEST_APPLE_DEVELOPMENT: %w", err)
+		}
+		cfg.Attest.AppleDevelopment = dev
 	}
 	return cfg, nil
 }

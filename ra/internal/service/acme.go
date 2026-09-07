@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/ne-bknn/nailed/enroll/attobj"
 	"github.com/ne-bknn/nailed/ra/internal/domain"
 	"github.com/ne-bknn/nailed/ra/internal/port"
 	"github.com/ne-bknn/nailed/ra/internal/rnd"
@@ -94,13 +95,18 @@ func (s *ACME) NewOrder(
 }
 
 // validateIdentifiers enforces the order shape: every identifier is a known
-// type with a value, and exactly one is hardware-module.
+// type with a value, exactly one is hardware-module, and every
+// hardware-module value matches the draft §4.1 grammar (rejected as
+// malformed otherwise, docs/ATTESTATION.md §2).
 func validateIdentifiers(identifiers []domain.Identifier) error {
 	hardwareModules := 0
 	for _, id := range identifiers {
 		switch id.Type {
 		case domain.IdentifierHardwareModule:
 			hardwareModules++
+			if _, err := attobj.ParseHardwareModule(id.Value); err != nil {
+				return fmt.Errorf("%w: %w", ErrBadIdentifiers, err)
+			}
 		case domain.IdentifierPermanent:
 		default:
 			return fmt.Errorf("%w: %q", ErrBadIdentifiers, id.Type)

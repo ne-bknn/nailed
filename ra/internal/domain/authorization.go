@@ -22,6 +22,12 @@ type Authorization struct {
 	Identifier Identifier
 	Status     AuthzStatus
 	ExpiresAt  time.Time
+	// AttestedPub is the attested public key (SubjectPublicKeyInfo DER)
+	// recorded when the challenge validated; finalize requires the CSR key
+	// to equal it byte for byte (docs/ATTESTATION.md §4).
+	AttestedPub []byte
+	// DeviceID is the registry device the attestation resolved to, if any.
+	DeviceID string
 }
 
 // ChallengeType enumerates supported challenges. Only one is used here.

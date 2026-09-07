@@ -17,25 +17,29 @@ import (
 
 // Repos bundles all pgx-backed repo implementations over one pool.
 type Repos struct {
-	Nonces       NonceRepo
-	EABs         EABRepo
-	Accounts     AccountRepo
-	Orders       OrderRepo
-	Authzs       AuthzRepo
-	Challenges   ChallengeRepo
-	Certificates CertificateRepo
+	Nonces        NonceRepo
+	EABs          EABRepo
+	Accounts      AccountRepo
+	Orders        OrderRepo
+	Authzs        AuthzRepo
+	Challenges    ChallengeRepo
+	Certificates  CertificateRepo
+	Devices       DeviceRepo
+	Registrations TPMRegistrationRepo
 }
 
 // NewRepos wires every repo onto the pool.
 func NewRepos(pool *pgxpool.Pool) *Repos {
 	return &Repos{
-		Nonces:       NonceRepo{pool},
-		EABs:         EABRepo{pool},
-		Accounts:     AccountRepo{pool},
-		Orders:       OrderRepo{pool},
-		Authzs:       AuthzRepo{pool},
-		Challenges:   ChallengeRepo{pool},
-		Certificates: CertificateRepo{pool},
+		Nonces:        NonceRepo{pool},
+		EABs:          EABRepo{pool},
+		Accounts:      AccountRepo{pool},
+		Orders:        OrderRepo{pool},
+		Authzs:        AuthzRepo{pool},
+		Challenges:    ChallengeRepo{pool},
+		Certificates:  CertificateRepo{pool},
+		Devices:       DeviceRepo{pool},
+		Registrations: TPMRegistrationRepo{pool},
 	}
 }
 
@@ -241,7 +245,7 @@ func (r AuthzRepo) Create(ctx context.Context, a domain.Authorization) error {
 // Get reads the authorization by id.
 func (r AuthzRepo) Get(ctx context.Context, id string) (domain.Authorization, error) {
 	row := r.pool.QueryRow(ctx,
-		`SELECT id, order_id, identifier, status, expires_at
+		`SELECT id, order_id, identifier, status, expires_at, attested_pub, COALESCE(device_id, '')
 		 FROM acme_authorizations WHERE id = $1`, id)
 	return scanAuthz(row)
 }
@@ -249,7 +253,7 @@ func (r AuthzRepo) Get(ctx context.Context, id string) (domain.Authorization, er
 // ListByOrder reads the order's authorizations ordered by id.
 func (r AuthzRepo) ListByOrder(ctx context.Context, orderID string) ([]domain.Authorization, error) {
 	rows, err := r.pool.Query(ctx,
-		`SELECT id, order_id, identifier, status, expires_at
+		`SELECT id, order_id, identifier, status, expires_at, attested_pub, COALESCE(device_id, '')
 		 FROM acme_authorizations WHERE order_id = $1 ORDER BY id`, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("authz list: %w", err)
@@ -266,10 +270,12 @@ func (r AuthzRepo) ListByOrder(ctx context.Context, orderID string) ([]domain.Au
 	return out, rows.Err()
 }
 
-// Update writes the status; NotFoundError if no row matched.
+// Update writes the status and the attestation outcome (attested key,
+// device); NotFoundError if no row matched.
 func (r AuthzRepo) Update(ctx context.Context, a domain.Authorization) error {
 	tag, err := r.pool.Exec(ctx,
-		`UPDATE acme_authorizations SET status = $2 WHERE id = $1`, a.ID, string(a.Status))
+		`UPDATE acme_authorizations SET status = $2, attested_pub = $3, device_id = NULLIF($4, '')
+		 WHERE id = $1`, a.ID, string(a.Status), a.AttestedPub, a.DeviceID)
 	if err != nil {
 		return fmt.Errorf("authz update: %w", err)
 	}
@@ -282,7 +288,7 @@ func (r AuthzRepo) Update(ctx context.Context, a domain.Authorization) error {
 func scanAuthz(row pgx.Row) (domain.Authorization, error) {
 	var a domain.Authorization
 	var status string
-	err := row.Scan(&a.ID, &a.OrderID, &a.Identifier, &status, &a.ExpiresAt)
+	err := row.Scan(&a.ID, &a.OrderID, &a.Identifier, &status, &a.ExpiresAt, &a.AttestedPub, &a.DeviceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Authorization{}, port.NotFoundError{Entity: "authorization"}
 	}

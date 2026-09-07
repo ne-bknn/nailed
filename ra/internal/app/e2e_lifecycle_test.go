@@ -62,8 +62,8 @@ type stack struct {
 	crlPath  string
 }
 
-// enrolled is one issued certificate with the keys that obtained it.
-type enrolled struct {
+// lcEnrolled is one issued certificate with the keys that obtained it.
+type lcEnrolled struct {
 	subject string
 	client  *acme.Client
 	acctURI string
@@ -124,7 +124,7 @@ func startStack(t *testing.T, ctx context.Context) *stack {
 // newAccount runs SSO → EAB → newAccount for the subject.
 func (st *stack) newAccount(t *testing.T, ctx context.Context, subject string) (*acme.Client, string, *ecdsa.PrivateKey) {
 	t.Helper()
-	eab := mintEAB(t, st.srv.URL, st.idp.mint(t, subject, clientID), "tier1", http.StatusOK)
+	eab := mintEAB(t, st.srv.URL, st.idp.mint(t, subject), "tier1", http.StatusOK)
 	hmacKey, err := base64.RawURLEncoding.DecodeString(eab["hmac_key"])
 	if err != nil {
 		t.Fatal(err)
@@ -182,11 +182,11 @@ func orderCert(t *testing.T, ctx context.Context, cl *acme.Client, hwSerial stri
 	return leaf, ders[0], certKey
 }
 
-func (st *stack) enroll(t *testing.T, ctx context.Context, subject, hwSerial string) *enrolled {
+func (st *stack) enroll(t *testing.T, ctx context.Context, subject, hwSerial string) *lcEnrolled {
 	t.Helper()
 	cl, uri, key := st.newAccount(t, ctx, subject)
 	leaf, der, certKey := orderCert(t, ctx, cl, hwSerial)
-	return &enrolled{subject: subject, client: cl, acctURI: uri, acctKey: key, certKey: certKey, leaf: leaf, der: der}
+	return &lcEnrolled{subject: subject, client: cl, acctURI: uri, acctKey: key, certKey: certKey, leaf: leaf, der: der}
 }
 
 // indexSerial is OpenBao's colon-hex rendering of the leaf serial, the
@@ -279,7 +279,7 @@ func (st *stack) portal(t *testing.T, method, path, subject, body string) (int, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+st.idp.mint(t, subject, clientID))
+	req.Header.Set("Authorization", "Bearer "+st.idp.mint(t, subject))
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -349,7 +349,7 @@ func TestLifecycle(t *testing.T) {
 	// no EAB, no SSO (docs §5).
 	renewer := &acme.Client{Key: alice.acctKey, DirectoryURL: st.srv.URL + tier1Dir, KID: acme.KeyID(alice.acctURI)}
 	a2Leaf, a2DER, a2Key := orderCert(t, ctx, renewer, "tpm-alice")
-	a2 := &enrolled{subject: "alice", client: renewer, acctURI: alice.acctURI, acctKey: alice.acctKey, certKey: a2Key, leaf: a2Leaf, der: a2DER}
+	a2 := &lcEnrolled{subject: "alice", client: renewer, acctURI: alice.acctURI, acctKey: alice.acctKey, certKey: a2Key, leaf: a2Leaf, der: a2DER}
 	a3Leaf, _, _ := orderCert(t, ctx, alice.client, "tpm-alice")
 	a4Leaf, _, _ := orderCert(t, ctx, alice.client, "tpm-alice")
 	a5Leaf, _, _ := orderCert(t, ctx, alice.client, "tpm-alice")
@@ -520,7 +520,7 @@ func TestLifecycle(t *testing.T) {
 		}
 		// A token minted for another relying party is not ours to honor.
 		req, _ := http.NewRequest(http.MethodGet, st.srv.URL+"/portal/certificates", http.NoBody)
-		req.Header.Set("Authorization", "Bearer "+st.idp.mint(t, "alice", "some-other-app"))
+		req.Header.Set("Authorization", "Bearer "+st.idp.mintFor(t, "alice", "some-other-app"))
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -585,7 +585,7 @@ func TestLifecycle(t *testing.T) {
 			t.Errorf("alice's account after device revoke: %v", err)
 		}
 
-		// charlie only ever enrolled through dev-charlie: certificate and
+		// charlie only ever lcEnrolled through dev-charlie: certificate and
 		// account go together (docs §5).
 		status, body = st.portal(t, http.MethodPost, "/portal/devices/dev-charlie/revoke", "charlie", "")
 		if status != http.StatusOK || !strings.Contains(string(body), indexSerial(charlie.leaf)) {
