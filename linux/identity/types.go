@@ -1,6 +1,11 @@
 package identity
 
-import "crypto/ecdsa"
+import (
+	"crypto/ecdsa"
+	"time"
+
+	"github.com/ne-bknn/nailed/linux/internal/store"
+)
 
 // KeyType describes how a key is protected. A generic TPM key is either
 // PIN-protected (authValue) or unprotected; there is no biometric/user-presence
@@ -46,11 +51,34 @@ type GenerateOpts struct {
 	Force bool
 }
 
-// Status summarizes the current identity.
+// Device is the persisted TPM device registration (docs/ATTESTATION.md §3).
+type Device = store.Device
+
+// Account is the persisted ACME account record (docs/ATTESTATION.md §5).
+type Account = store.Account
+
+// Status summarizes the current identity and its lifecycle records.
 type Status struct {
 	HasIdentity    bool
 	HasCertificate bool
 	KeyType        KeyType
 	PublicKey      *ecdsa.PublicKey
 	CertSubject    string
+	// CertNotBefore and CertNotAfter are zero without a certificate.
+	CertNotBefore time.Time
+	CertNotAfter  time.Time
+	HasChain      bool
+
+	// HasAK reports a stored attestation key; HardwareModule is the order
+	// identifier derived from it.
+	HasAK          bool
+	HardwareModule string
+
+	// Device is set when the AK is registered with an RA.
+	HasDevice bool
+	Device    Device
+
+	// Account is set when an ACME account is persisted for SSO-less renewal.
+	HasAccount bool
+	Account    Account
 }

@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/fxamacker/cbor/v2 v2.9.3
+	github.com/go-jose/go-jose/v4 v4.1.4
 	golang.org/x/crypto v0.55.0
 	hegel.dev/go/hegel v0.6.33
 )

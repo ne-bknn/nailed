@@ -1,0 +1,11 @@
+[Unit]
+Description=nailed certificate renewal (ACME device-attest-01, no SSO)
+Documentation=https://github.com/ne-bknn/nailed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Exit 3 means the stored ACME account or device registration is gone and an
+# interactive 'nailed enroll -ra <URL>' is needed; it shows as a failed run.
+ExecStart=%h/.local/bin/nailed renew -if-needed
