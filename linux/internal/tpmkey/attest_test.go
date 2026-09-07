@@ -7,12 +7,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/x509"
-	"crypto/x509/pkix"
 	"errors"
-	"math/big"
 	"testing"
-	"time"
 
 	keyfile "github.com/foxboron/go-tpm-keyfiles"
 	legacy "github.com/google/go-tpm/legacy/tpm2"
@@ -24,114 +20,6 @@ import (
 	"github.com/ne-bknn/nailed/linux/internal/tpmkey"
 	"github.com/ne-bknn/nailed/linux/internal/tpmkey/tpmtest"
 )
-
-// ekPublic derives the simulator's EK of the given kind the way a real TPM
-// vendor would have when issuing its certificate.
-func ekPublic(t *testing.T, open tpmkey.Opener, kind tpmkey.EKKind) crypto.PublicKey {
-	t.Helper()
-	tpm, err := open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tpm.Close() }()
-	tmpl := tpm2.RSAEKTemplate
-	if kind == tpmkey.EKECC {
-		tmpl = tpm2.ECCEKTemplate
-	}
-	rsp, err := tpm2.CreatePrimary{
-		PrimaryHandle: tpm2.TPMRHEndorsement,
-		InPublic:      tpm2.New2B(tmpl),
-	}.Execute(tpm)
-	if err != nil {
-		t.Fatalf("create ek: %v", err)
-	}
-	defer func() { _, _ = tpm2.FlushContext{FlushHandle: rsp.ObjectHandle}.Execute(tpm) }()
-	pub, err := rsp.OutPublic.Contents()
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := tpm2.Pub(*pub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return key
-}
-
-// issueEKCert mints an EK certificate for ekPub under a throwaway vendor root.
-func issueEKCert(t *testing.T, ekPub crypto.PublicKey) []byte {
-	t.Helper()
-	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := &x509.Certificate{
-		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: "Test TPM Vendor Root"},
-		NotBefore:             time.Unix(0, 0),
-		NotAfter:              time.Unix(1<<31, 0),
-		IsCA:                  true,
-		BasicConstraintsValid: true,
-		KeyUsage:              x509.KeyUsageCertSign,
-	}
-	leaf := &x509.Certificate{
-		SerialNumber: big.NewInt(0x1234),
-		Subject:      pkix.Name{CommonName: "Test TPM EK"},
-		NotBefore:    time.Unix(0, 0),
-		NotAfter:     time.Unix(1<<31, 0),
-		KeyUsage:     x509.KeyUsageKeyEncipherment,
-	}
-	der, err := x509.CreateCertificate(rand.Reader, leaf, root, ekPub, rootKey)
-	if err != nil {
-		t.Fatalf("issue ek cert: %v", err)
-	}
-	return der
-}
-
-// defineEKCertNV writes der (plus padding zero bytes) into the EK
-// certificate index for kind, as a TPM vendor provisions it.
-func defineEKCertNV(t *testing.T, open tpmkey.Opener, kind tpmkey.EKKind, der []byte, padding int) {
-	t.Helper()
-	tpm, err := open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tpm.Close() }()
-
-	index := tpm2.TPMHandle(0x01C00002)
-	if kind == tpmkey.EKECC {
-		index = tpm2.TPMHandle(0x01C0000A)
-	}
-	data := append(bytes.Clone(der), make([]byte, padding)...)
-	if _, err = (tpm2.NVDefineSpace{
-		AuthHandle: tpm2.TPMRHOwner,
-		PublicInfo: tpm2.New2B(tpm2.TPMSNVPublic{
-			NVIndex: index,
-			NameAlg: tpm2.TPMAlgSHA256,
-			Attributes: tpm2.TPMANV{
-				OwnerWrite: true, OwnerRead: true, AuthRead: true, NoDA: true, NT: tpm2.TPMNTOrdinary,
-			},
-			DataSize: uint16(len(data)),
-		}),
-	}).Execute(tpm); err != nil {
-		t.Fatalf("nv define: %v", err)
-	}
-	pub, err := tpm2.NVReadPublic{NVIndex: index}.Execute(tpm)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const chunk = 256
-	for off := 0; off < len(data); off += chunk {
-		end := min(off+chunk, len(data))
-		if _, err := (tpm2.NVWrite{
-			AuthHandle: tpm2.AuthHandle{Handle: tpm2.TPMRHOwner, Auth: tpm2.PasswordAuth(nil)},
-			NVIndex:    tpm2.NamedHandle{Handle: index, Name: pub.NVName},
-			Data:       tpm2.TPM2BMaxNVBuffer{Buffer: data[off:end]},
-			Offset:     uint16(off),
-		}).Execute(tpm); err != nil {
-			t.Fatalf("nv write at %d: %v", off, err)
-		}
-	}
-}
 
 func TestCreateAKAttributes(t *testing.T) {
 	open := tpmtest.Opener(t)
@@ -196,9 +84,9 @@ func TestEKCertificate(t *testing.T) {
 			if _, _, _, err := tpmkey.EKCertificate(open); err == nil {
 				t.Fatal("EKCertificate succeeded without an NV certificate")
 			}
-			ekPub := ekPublic(t, open, kind)
-			der := issueEKCert(t, ekPub)
-			defineEKCertNV(t, open, kind, der, 37)
+			ekPub := tpmtest.EKPublic(t, open, kind)
+			der, _ := tpmtest.IssueEKCertificate(t, ekPub)
+			tpmtest.WriteEKCertificate(t, open, kind, der, 37)
 
 			got, gotPub, gotKind, err := tpmkey.EKCertificate(open)
 			if err != nil {
@@ -220,7 +108,8 @@ func TestEKCertificate(t *testing.T) {
 func TestEKCertificateRejectsForeignKey(t *testing.T) {
 	open := tpmtest.Opener(t)
 	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	defineEKCertNV(t, open, tpmkey.EKECC, issueEKCert(t, &other.PublicKey), 0)
+	der, _ := tpmtest.IssueEKCertificate(t, &other.PublicKey)
+	tpmtest.WriteEKCertificate(t, open, tpmkey.EKECC, der, 0)
 	if _, _, _, err := tpmkey.EKCertificate(open); err == nil {
 		t.Fatal("certificate for a foreign key accepted")
 	}
@@ -256,8 +145,8 @@ func TestActivateCredentialRoundTrip(t *testing.T) {
 	}
 	name := akName(t, akPEM)
 	eks := map[tpmkey.EKKind]crypto.PublicKey{
-		tpmkey.EKRSA: ekPublic(t, open, tpmkey.EKRSA),
-		tpmkey.EKECC: ekPublic(t, open, tpmkey.EKECC),
+		tpmkey.EKRSA: tpmtest.EKPublic(t, open, tpmkey.EKRSA),
+		tpmkey.EKECC: tpmtest.EKPublic(t, open, tpmkey.EKECC),
 	}
 	hegel.Test(t, func(ht *hegel.T) {
 		kind := hegel.Draw(ht, hegel.SampledFrom([]tpmkey.EKKind{tpmkey.EKRSA, tpmkey.EKECC}))
@@ -280,7 +169,7 @@ func TestActivateCredentialRejectsWrongAK(t *testing.T) {
 	open := tpmtest.Opener(t)
 	akPEM, _ := tpmkey.CreateAK(open)
 	otherPEM, _ := tpmkey.CreateAK(open)
-	ekPub := ekPublic(t, open, tpmkey.EKECC)
+	ekPub := tpmtest.EKPublic(t, open, tpmkey.EKECC)
 	blob, encSecret, err := credactivation.Generate(akName(t, otherPEM), ekPub, 16, []byte("secret"))
 	if err != nil {
 		t.Fatal(err)
