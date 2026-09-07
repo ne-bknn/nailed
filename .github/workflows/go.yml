@@ -58,6 +58,31 @@ jobs:
           CGO_ENABLED: 1
           TESTCONTAINERS_RYUK_DISABLED: "true"
 
+  fuzz:
+    name: fuzz (${{ matrix.module }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - module: enroll
+            targets: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - name: fuzz smoke (30s per target)
+        run: |
+          set -e
+          cd ${{ matrix.module }}
+          for spec in ${{ matrix.targets }}; do
+            t="${spec%%:*}"; pkg="${spec#*:}"
+            echo "fuzz $t ($pkg)"
+            go test -run '^$' -fuzz "^${t}\$" -fuzztime 30s "$pkg"
+          done
+
   build-windows:
     name: build (windows, cross)
     runs-on: ubuntu-latest

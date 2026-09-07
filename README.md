@@ -65,6 +65,18 @@ This solution started as an OpenVPN management server, but evolved into a PKCS#1
 ## Roadmap
 
 1) ~~Switch from "OpenVPN Management Protocol over Unix Socket" to "Background Service available over XPC"~~ - does not work for nailed.
-2) ~~Introduce App Attestation with configurable backend. My hypothesis is that app attestation can work as a surrogate [key attestation](https://www.security-embedded.com/blog/2021/5/2/under-the-hood-webauthn-in-safari); I may be wrong. We'll see.~~ - I was wrong, app attestation keys cannot be used as generic SE-backed keys, they cannot sign arbitrary data (obvious in hindsight). The only way seems to be "attest the app; then believe attested app that the key it generated is really SE-backed". But the trust shift is too radical and is not worth it in my book.
+2) ~~Introduce App Attestation with configurable backend.~~ App Attest keys cannot sign arbitrary data, so they cannot *be* the PKCS#11 key. They can still attest the app, and the app can then assert which Secure Enclave key it generated: that is the model the enrollment system below uses (`docs/ATTESTATION.md` §1.2).
+3) **Self-service enrollment (in progress).** nailed is growing from a key holder into an enrollment agent: SSO login, an ACME registration authority with the `device-attest-01` challenge, hardware key attestation (TPM 2.0 on Linux/Windows, App Attest on macOS), and certificate lifecycle (renewal, revocation, CRL). The plan is `ra/PLAN.md`; the wire contract is `docs/ATTESTATION.md`; the Linux and Windows agents live in `linux/` and `windows/`, the RA in `ra/`, the shared client in `enroll/`. The macOS app will gain the same `enroll`/`renew` commands.
 
-The project is feature-complete for my use cases. No major features are planned.
+## Repository layout
+
+| Path | What |
+|---|---|
+| `nailed/`, `pkcs11/`, `openvpn-build/` | the macOS app, the shared PKCS#11 C module, the OpenVPN build |
+| `linux/` | Linux TPM 2.0 agent + in-process PKCS#11 module |
+| `windows/` | Windows TPM 2.0 provisioning tool (CNG, no PKCS#11) |
+| `enroll/` | shared enrollment client: OIDC PKCE login, EAB, ACME, attestation codec (`attobj`) |
+| `ra/` | the registration authority (ACME server + attestation + lifecycle) |
+| `docs/` | the attestation and lifecycle wire contract |
+
+Development: `just check` (format, lint, tidy, short tests), `just test-podman <module>` for the container-backed integration tests. CI: `.gitlab-ci.yml` (internal) and `.github/workflows/` (public).

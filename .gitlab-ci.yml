@@ -128,7 +128,7 @@ go:fuzz:
   parallel:
     matrix:
       - MODULE: enroll
-        FUZZ_TARGETS: ""
+        FUZZ_TARGETS: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
       - MODULE: ra
         FUZZ_TARGETS: ""
   rules:
