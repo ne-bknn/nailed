@@ -1,30 +1,39 @@
 # nailed — Self-Service Certificate Enrollment (RA) Plan
 
-Status: Phase 0 in progress. This document is the full plan for the enrollment
-system that issues certificates to keys held in hardware by the **nailed**
-clients (macOS Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**).
+Status: **Phase 1 complete, Phases 2 and 3 in progress** (started
+2026-09-07). This document is the full plan for the enrollment system that
+issues certificates to keys held in hardware by the **nailed** clients (macOS
+Secure Enclave via **App Attest**, Linux/Windows **TPM 2.0**). The binding
+wire contract for attestation and lifecycle is `docs/ATTESTATION.md`; the
+shared encodings live in `enroll/attobj`.
 
-Done so far: Phase 0 complete (domain entities, OpenBao CAGateway, Postgres
-schema + embedded migrations, `cmd/ra` skeleton with `/healthz`). **Phase 1
-RA-side complete**: repos, services (EAB mint/bind, policy, enrollment, ACME
-lifecycle), hand-rolled RFC 8555 endpoints on go-jose/v4 with per-tier
-directories and EAB, portal `/portal/eab` (ID token → EAB), go-oidc verifier.
-The e2e test drives the full tier-1 flow with `x/crypto/acme` as a conformance
-client against containerized OpenBao + Postgres + a fake IdP. **The
-device-attest-01 challenge is a stub** (`service.StubChallengeValidator`,
-accepted unverified — lab only). Decided: `openbao/api/v2`, hand-rolled
-migrations, pgx, `go-oidc/v3`, hand-rolled ACME server on `go-jose/v4`.
-Agent side: the shared `../enroll` module (hand-rolled PKCE login, EAB
-exchange, ACME on `x/crypto/acme`) is wired into the Linux agent as
-`nailed enroll -ra <URL>`; the RA serves `/portal/config` so agents bootstrap
-from one URL. Windows/macOS enrollment and live-stack verification of the CLI
-flow are pending. Next: Phase 2 attestation (replaces the stub server-side and
-the empty challenge POST client-side; attestation-verify lib nod pending).
+Done: Phase 0 (domain entities, OpenBao CAGateway, Postgres schema + embedded
+migrations, `cmd/ra` skeleton with `/healthz`). Phase 1 RA-side (repos,
+services: EAB mint/bind, policy, enrollment, ACME lifecycle; hand-rolled RFC
+8555 endpoints on go-jose/v4 with per-tier directories and EAB; portal
+`/portal/eab` and `/portal/config`; go-oidc verifier) with an e2e test driving
+the tier-1 flow via `x/crypto/acme` against containerized OpenBao + Postgres
++ a fake IdP. Phase 1 agent-side: the shared `../enroll` module (PKCE login,
+EAB exchange, ACME driver) wired into the Linux agent as `nailed enroll`.
 
-Development: `go test ./...` — integration tests need a container runtime
-(rootless podman with its API socket works out of the box; docker via
-`DOCKER_HOST`); `-short` skips them. Since OpenBao 2.6 the audit device
-(§7) is declarative server config, not an API call.
+Decided (do not reopen without a reason): `openbao/api/v2`, hand-rolled
+migrations, pgx, `go-oidc/v3`, hand-rolled ACME server on `go-jose/v4`;
+**macOS attestation is App Attest** (the App Attest key attests the app, a
+nailed key-binding assertion ties the Secure Enclave signing key to it —
+`docs/ATTESTATION.md` §1.2); **TPM attestation uses a registered AK**: the RA
+is the privacy CA (credential activation against the vendor-certified EK,
+`docs/ATTESTATION.md` §3) and the WebAuthn `tpm` statement may omit `x5c`;
+CBOR via `fxamacker/cbor/v2`, TPM structures via `google/go-tpm` (direct
+`tpm2` API on the client, `legacy/tpm2/credactivation` on the RA), no
+step-ca or go-webauthn dependency; property tests with **hegel**, integration
+tests with **testcontainers**, unit tests only where neither fits; lint gate
+is the root `.golangci.yml` (`just lint`).
+
+Development: `just check` (format, lint, tidy, short tests), `just test` for
+the container-backed integration tests — they need a container runtime
+(rootless podman with its API socket, or docker via `DOCKER_HOST`); `-short`
+skips them. Since OpenBao 2.6 the audit device (§7) is declarative server
+config, not an API call.
 
 ---
 
@@ -448,16 +457,16 @@ the ACME account). RA → CAGateway.revoke; CRL picks it up on next rotation.
 - **Phase 0 — Foundations.** OpenBao PKI (root, intermediate(s), roles, CRL,
   audit, AppRole). Postgres schema + migrations. RA skeleton: config, HTTP
   servers, OpenBaoCAGateway, health, OIDCVerifier.
-- **Phase 1 — Tier-1 happy path (no attestation yet).** ACME core (`directory`,
+- **Phase 1 — Tier-1 happy path (no attestation yet). ✓** ACME core (`directory`,
   `newNonce`, `newAccount` with EAB, `newOrder`, authz, `finalize`, `cert`);
   AccountBindingService (mint/consume EAB); PolicyService (tier1 role);
   EnrollmentService; persist. nailed: client-initiated OIDC + ACME client. End to
   end SSO → cert with a stub challenge.
-- **Phase 2 — Attestation.** AttestationService + AttestTrustStore;
+- **Phase 2 — Attestation (in progress).** AttestationService + AttestTrustStore;
   `device-attest-01` challenge with key-authorization binding. nailed emits
   attestation — Linux first (`TPM2_Certify`), then Windows (`NCryptCreateClaim`),
   then macOS (App Attest).
-- **Phase 3 — Lifecycle.** Renewal via new order on the persistent account;
+- **Phase 3 — Lifecycle (in progress).** Renewal via new order on the persistent account;
   RevocationService (ACME `revokeCert`, by serial / by device); CRLService +
   CRLController; portal "my certs" + self-revoke.
 - **Phase 4 — Tier 2 / extended verification.** ProofingService; OfficerAPI +
@@ -470,14 +479,10 @@ the ACME account). RA → CAGateway.revoke; CRL picks it up on next rotation.
 
 ## 11. Open decisions
 
-- IdP / OIDC provider and the client-initiated flow details (auth-code+PKCE vs
-  device-code).
-- ACME server library: build on `go.step.sm/crypto` / step-ca's ACME internals
-  vs hand-roll the endpoints. Attestation verification lib
-  (`go.step.sm/crypto` vs `go-webauthn/webauthn`).
-- **App Attest device-identifier encoding**: the private `hwType` OID and the
-  `hwSerialNum` scheme (App Attest keyId vs hash of attested public key) for the
-  `hardware-module` identifier on macOS.
+- ~~IdP / OIDC flow~~ — auth-code + PKCE over a loopback redirect (done).
+- ~~ACME server / attestation verification library~~ — hand-rolled on
+  go-jose, fxamacker/cbor and go-tpm (see Status).
+- ~~App Attest device-identifier encoding~~ — `docs/ATTESTATION.md` §2.
 - One intermediate + two roles vs two intermediates (chain separation per tier).
 - Tier-2 trigger UX (how a verified user requests the upgrade; EAB scope vs
   separate directory).
