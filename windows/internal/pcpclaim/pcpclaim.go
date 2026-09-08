@@ -2,9 +2,8 @@
 // Provider returns from NCryptCreateClaim, and re-encodes the TPM 2.0
 // structures inside them into the WebAuthn "tpm" statement fields of
 // docs/ATTESTATION.md §1.1. It is the Phase 4 attestation spike: pure Go,
-// no build tag, property-tested against its own encoder, and fuzzed. Nothing
-// here has been checked against a real TPM yet — see the README's hardware
-// checklist.
+// no build tag, property-tested against its own encoder, and fuzzed, and
+// pinned to real blobs from the Windows test VM (testdata/).
 //
 // The only public description of the blob layout is TpmAtt.h in Microsoft's
 // PCPTool sources (github.com/microsoft/TSS.MSR, PCPTool.v11/inc):
@@ -30,6 +29,11 @@
 //
 // All header fields are little-endian; the sections follow the header
 // back to back, each cb* giving its length.
+//
+// On Windows 11 the provider wraps these in envelopes of its own and uses a
+// different layout for platform claims: container.go documents what was
+// observed and parses it; attest.go decodes the TPM 2.0 structures inside
+// (TPMS_ATTEST, TPMT_PUBLIC) and verifies the AIK's signatures.
 package pcpclaim
 
 import (
@@ -83,6 +87,13 @@ const (
 	KindUnknown Kind = iota
 	KindKeyAttestation
 	KindPlatformAttestation
+	// KindContainer is the 'TSAK' envelope of subject and authority claims
+	// (container.go).
+	KindContainer
+	// KindPlatformClaim is the 'TPLA' platform claim (container.go).
+	KindPlatformClaim
+	// KindKeyBlob is a PCP_20_KEY_BLOB (container.go).
+	KindKeyBlob
 )
 
 // String names the kind.
@@ -92,6 +103,12 @@ func (k Kind) String() string {
 		return "key-attestation"
 	case KindPlatformAttestation:
 		return "platform-attestation"
+	case KindContainer:
+		return "claim-container"
+	case KindPlatformClaim:
+		return "platform-claim"
+	case KindKeyBlob:
+		return "pcp-key-blob"
 	default:
 		return "unknown"
 	}
@@ -107,6 +124,12 @@ func Sniff(blob []byte) Kind {
 		return KindKeyAttestation
 	case PlatformAttestationMagic, PlatformAttestationMagic2:
 		return KindPlatformAttestation
+	case ContainerMagic:
+		return KindContainer
+	case PlatformClaimMagic:
+		return KindPlatformClaim
+	case KeyBlobMagic:
+		return KindKeyBlob
 	default:
 		return KindUnknown
 	}

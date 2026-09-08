@@ -12,7 +12,6 @@ package cngstore
 // win32metadata; the PCP property names are the NCRYPT_PCP_* strings.
 
 import (
-	"errors"
 	"fmt"
 	"unsafe"
 )
@@ -24,8 +23,9 @@ const (
 	// NCRYPT_CLAIM_SUBJECT_ONLY: TPM2_Certify of hSubjectKey by hAuthorityKey
 	// (the AIK) — the operation docs §1.1 is built on.
 	ncryptClaimSubjectOnly = 0x2
-	// NCRYPT_CLAIM_PLATFORM: TPM2_Quote of the PCRs by hSubjectKey (an AIK)
-	// with the TCG log.
+	// NCRYPT_CLAIM_PLATFORM: TPM2_Quote of the PCRs by hAuthorityKey (the
+	// AIK) with hSubjectKey NULL — the other way round is E_INVALIDARG
+	// (Windows 11 25H2). No TCG log comes back (pcpclaim.PlatformClaim).
 	ncryptClaimPlatform = 0x10000
 )
 
@@ -173,10 +173,11 @@ func ClaimSubject(keyName, aikName string, nonce []byte) ([]byte, error) {
 	return createClaim(kh, ah, ncryptClaimSubjectOnly, params)
 }
 
-// ClaimPlatform runs NCryptCreateClaim(hAIK, NULL, NCRYPT_CLAIM_PLATFORM):
-// a TPM2_Quote over DefaultPCRMask by the AIK in aikName, returned as a raw
-// PCP_PLATFORM_ATTESTATION_BLOB (pcpclaim.ParsePlatformAttestation); nonce
-// becomes NCRYPTBUFFER_TPM_PLATFORM_CLAIM_NONCE.
+// ClaimPlatform runs NCryptCreateClaim(NULL, hAIK, NCRYPT_CLAIM_PLATFORM):
+// a TPM2_Quote over DefaultPCRMask by the AIK in aikName, returned as the
+// provider's 'TPLA' blob (pcpclaim.ParsePlatformClaim: TPMT_SIGNATURE,
+// TPMS_ATTEST, the PCR bank); nonce becomes
+// NCRYPTBUFFER_TPM_PLATFORM_CLAIM_NONCE and comes back verbatim as extraData.
 func ClaimPlatform(aikName string, nonce []byte) ([]byte, error) {
 	return ClaimPlatformPCRs(aikName, nonce, DefaultPCRMask)
 }
@@ -203,7 +204,7 @@ func ClaimPlatformPCRs(aikName string, nonce []byte, pcrMask uint32) ([]byte, er
 	if len(nonce) > 0 {
 		params = append(params, bufferOf(ncryptBufferTPMPlatformClaimNonce, nonce))
 	}
-	return createClaim(ah, 0, ncryptClaimPlatform, params)
+	return createClaim(0, ah, ncryptClaimPlatform, params)
 }
 
 // AIKIdentityBinding reads NCRYPT_PCP_TPM12_IDBINDING_PROPERTY of the AIK.
@@ -222,32 +223,6 @@ func AIKIdentityBinding(aikName string) ([]byte, error) {
 	}
 	defer freeObject(ah)
 	return getProperty(ah, propPCPTPM12IDBinding)
-}
-
-// EKCertificate returns the TPM's endorsement key certificate as the
-// provider reports it (best effort: NCRYPT_PCP_EKCERT_PROPERTY first, then
-// the NV-cert variants some firmware exposes instead). The ek_cert of docs
-// §3 registration; the exact encoding (a single DER certificate is expected)
-// must be confirmed on hardware.
-func EKCertificate() ([]byte, error) {
-	prov, err := openProvider()
-	if err != nil {
-		return nil, err
-	}
-	defer freeObject(prov)
-
-	var errs []error
-	for _, name := range []string{propPCPEKCert, propPCPEKNVCert, propPCPRSAEKNVCert, propPCPECCEKNVCert} {
-		cert, err := getProperty(prov, name)
-		if err == nil && len(cert) > 0 {
-			return cert, nil
-		}
-		if err == nil {
-			err = fmt.Errorf("NCryptGetProperty(%s): empty", name)
-		}
-		errs = append(errs, err)
-	}
-	return nil, fmt.Errorf("no EK certificate property available: %w", errors.Join(errs...))
 }
 
 // createClaim performs the two-call NCryptCreateClaim protocol.

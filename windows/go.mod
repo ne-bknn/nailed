@@ -3,6 +3,7 @@ module github.com/ne-bknn/nailed/windows
 go 1.26.4
 
 require (
+	github.com/google/go-tpm v0.9.9-0.20260124013517-8f8f42cba0de
 	github.com/ne-bknn/nailed/enroll v0.0.0
 	golang.org/x/crypto v0.55.0
 	golang.org/x/sys v0.47.0

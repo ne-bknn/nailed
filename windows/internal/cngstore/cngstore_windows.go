@@ -205,9 +205,12 @@ func HardwareBacked(name string) (bool, error) {
 	}
 	defer freeObject(kh)
 
+	// NCRYPT_IMPL_TYPE_PROPERTY is a provider property for the PCP: a key
+	// handle answers NTE_NOT_SUPPORTED (Windows 11 25H2), the provider
+	// NCRYPT_IMPL_HARDWARE_FLAG. The key is opened only to confirm it exists.
 	var impl, size uint32
 	r, _, _ := procGetProperty.Call(
-		kh,
+		prov,
 		uintptr(unsafe.Pointer(wide("Impl Type"))),
 		uintptr(unsafe.Pointer(&impl)),
 		unsafe.Sizeof(impl),

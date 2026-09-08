@@ -46,13 +46,15 @@ signed binary; only cosmetic SmartScreen/MOTW friction for downloaded exes.
 Runtime dependencies: `golang.org/x/sys`, `golang.org/x/crypto` (ACME
 revocation), the shared `enroll` module; `hegel` for tests.
 
-## Status — done (⚠️ nothing below has run on Windows hardware yet)
+## Status — done, verified on the test VM
 
-Correctness so far is by construction: Win32 constants and struct layouts were
-checked against the SDK headers / win32metadata, TpmAtt.h and
-google/go-attestation; every pure piece is property-tested on Linux; the
-module cross-compiles, vets and lints clean. The hardware checklist at the end
-is what turns "by construction" into "verified".
+Phases 1–4 below run green on the Windows 11 test VM (`vm/`: UEFI, Secure
+Boot, swtpm TPM 2.0) — `just vm smoke` drives the hardware checklist at the
+end of this file, 50 checks. Win32 constants and struct layouts were checked
+against the SDK headers / win32metadata, TpmAtt.h and google/go-attestation,
+then corrected where Windows 11 disagrees (the attestation section says
+where); the pure pieces are property-tested on Linux and pinned to real
+provider output (`internal/pcpclaim/testdata`).
 
 - **Phase 1 — key** (`internal/cngstore`): `Generate` (non-exportable P-256,
   signing-only, optional overwrite), `Exists`, `HardwareBacked`
@@ -76,8 +78,10 @@ is what turns "by construction" into "verified".
   details, thumbprint and record state; consumer snippets below.
 - **Phase 4 — attestation spike** (`internal/pcpclaim`, `attest-claim`):
   `NCryptCreateClaim` bindings (platform / subject / authority claims), AIK
-  creation, EK-certificate and identity-binding properties, and pure parsers
-  for the returned blobs. Documented, **not wired into enroll**.
+  creation, the EK certificate (NV over TBS) and identity-binding property,
+  parsers for the blobs Windows 11 actually returns, and verification of the
+  AIK's signatures. `attest-claim` checks a claim end to end. Documented,
+  **not wired into enroll**.
 
 ## Commands
 
@@ -216,39 +220,54 @@ two-call size protocol:
 
 | Claim | Subject / authority | Meaning | Nonce buffer |
 |---|---|---|---|
-| `NCRYPT_CLAIM_SUBJECT_ONLY` (2) | identity key / AIK | **`TPM2_Certify` of the identity key by the AIK** — the docs §1.1 operation | `NCRYPTBUFFER_CLAIM_KEYATTESTATION_NONCE` (49) = qualifyingData |
+| `NCRYPT_CLAIM_SUBJECT_ONLY` (2) | identity key / AIK | **`TPM2_Certify` of the identity key by the AIK** — the docs §1.1 operation | `NCRYPTBUFFER_CLAIM_KEYATTESTATION_NONCE` (49) = qualifyingData, returned verbatim as `extraData` |
 | `NCRYPT_CLAIM_AUTHORITY_ONLY` (1) | AIK / NULL | The AIK's identity binding | 49 |
-| `NCRYPT_CLAIM_PLATFORM` (0x10000) | AIK / NULL | `TPM2_Quote` over a PCR mask + TCG log | `NCRYPTBUFFER_TPM_PLATFORM_CLAIM_NONCE` (81), mask 80 |
+| `NCRYPT_CLAIM_PLATFORM` (0x10000) | **NULL / AIK** (AIK as subject is `E_INVALIDARG`) | `TPM2_Quote` over a PCR mask; no TCG log comes back | `NCRYPTBUFFER_TPM_PLATFORM_CLAIM_NONCE` (81), mask 80 |
 
-**Blob layout** (TpmAtt.h; little-endian header, sections back to back).
-Note the magic is **`'SDAK'`** (bytes `KADS` on disk), not `'PCPA'` as
-earlier notes assumed:
+**Blob layout** — what Windows 11 25H2 returns (`internal/pcpclaim`,
+fixtures in `testdata/`; TpmAtt.h describes only the innermost structure).
+All headers little-endian, sections back to back:
 
 ```
-PCP_KEY_ATTESTATION_BLOB       { Magic 'SDAK', Platform (1 = TPM 1.2, 2 = TPM 2.0), HeaderSize,
-                                 cbKeyAttest, cbSignature, cbKeyBlob }           // 24-byte header
-PCP_PLATFORM_ATTESTATION_BLOB  { Magic 'SDAP' | '2DAP', Platform, HeaderSize,
-                                 cbPcrValues, cbQuote, cbSignature, cbLog }      // 28-byte header
+subject / authority claims   28-byte container, magic 'TSAK' (bytes KAST):
+  { Magic, Version = 1, Platform = 2, HeaderSize = 28,
+    cbIdentityBinding, cbKeyAttestation, cbReserved }
+    authority: IdentityBinding = TPM2B_PUBLIC ‖ TPM2B_CREATION_DATA ‖ TPM2B_ATTEST ‖ TPMT_SIGNATURE
+               (byte-identical to the PCP_TPM12_IDBINDING property)
+    subject:   KeyAttestation  = PCP_KEY_ATTESTATION_BLOB, magic 'SDAK' (bytes KADS), 24-byte header
+               { Magic, Platform, HeaderSize, cbKeyAttest, cbSignature, cbKeyBlob }
+                 KeyAttest = bare TPMS_ATTEST (TPM_ST_ATTEST_CERTIFY, no TPM2B prefix)
+                 Signature = bare PKCS#1 v1.5 signature (no TPMT_SIGNATURE), 256 bytes
+                 KeyBlob   = PCP_20_KEY_BLOB, magic 'MPCP' (bytes PCPM), cbHeader 56,
+                             TPM2B_PUBLIC of the attested key at cbHeader
+platform claim               24-byte header, magic 'TPLA' (bytes ALPT):
+  { Magic, Version = 0, HashAlg (0x000B: the SHA-256 bank), cbSignature, cbQuote, cbPCRValues }
+    Signature = TPMT_SIGNATURE (RSASSA, SHA-1), Quote = bare TPMS_ATTEST (TPM_ST_ATTEST_QUOTE),
+    PCRValues = all 24 PCRs of the bank; pcrDigest = SHA-1 over the selected values
 ```
 
-`pcpclaim.ParseKeyAttestation` / `ParsePlatformAttestation` split these
-(header-size and section-size bounds checked, extra header bytes and trailing
-data preserved, fuzzed, round-tripped against the package's own encoder).
+**The AIK signs with SHA-1.** The PCP creates identity keys as RSA-2048 with
+scheme `TPM_ALG_RSASSA` / `TPM_ALG_SHA1` (see the identity binding's
+`TPMT_PUBLIC`), so every certify and quote signature is PKCS#1 v1.5 over
+SHA-1 — as Windows Hello's WebAuthn "tpm" statements are (`alg` −65535, RS1).
+`pcpclaim.COSEAlgRSASSA` maps the scheme hash to the COSE alg.
 
 **Mapping onto docs §1.1** (`attobj.TPMStatement`), all from one
 `NCRYPT_CLAIM_SUBJECT_ONLY` blob:
 
 | Statement field | Source | Note |
 |---|---|---|
-| `certInfo` | `KeyAttest`, TPM2B prefix stripped if present (`pcpclaim.StripSizePrefix`; `AttestType` confirms `TPM_GENERATED_VALUE` + `TPM_ST_ATTEST_CERTIFY`) | `extraData` must equal the nonce = `SHA-256(keyAuthorization)` |
-| `sig` | `pcpclaim.ParseSignature(Signature).DER()` — TPMT_SIGNATURE → raw PKCS#1 v1.5 for RSASSA, DER `ECDSA-Sig-Value` for ECDSA | PCP AIKs are RSA, so `alg` is **RS256 (−257)**, not ES256 |
-| `pubArea` | `KeyBlob`, TPM2B prefix stripped → `TPMT_PUBLIC` of the identity key | RA checks `attested.name == Name(pubArea)` and the key equals the CSR key |
+| `certInfo` | `pcpclaim.Unwrap` → `ParseKeyAttestation(…).KeyAttest`: a bare `TPMS_ATTEST` (`ParseAttest` confirms `TPM_ST_ATTEST_CERTIFY`) | `extraData` is the nonce verbatim — pass `SHA-256(keyAuthorization)` as the nonce |
+| `sig` | `pcpclaim.ParseKeySignature(Signature, aik).DER()` — the section is the bare PKCS#1 v1.5 signature; the hash comes from the AIK's scheme | PCP AIKs are RSA/SHA-1, so `alg` is **RS1 (−65535)** — the RA verifier must accept it for Windows |
+| `pubArea` | `pcpclaim.ParseKeyBlob(KeyBlob).PublicArea()` → `TPMT_PUBLIC` of the identity key (inside the `PCP_20_KEY_BLOB`) | RA checks `attested.name == Name(pubArea)` (`pcpclaim.ObjectName`) and the key equals the CSR key |
 | AK identity (§2) | `attobj.TPMIdentifier(binding.Public)` where `binding = pcpclaim.ParseIdentityBinding(cngstore.AIKIdentityBinding(aik))` — `PCP_TPM12_IDBINDING` on a TPM 2.0 AIK is `TPM2B_PUBLIC ‖ TPM2B_CREATION_DATA ‖ TPM2B_ATTEST ‖ TPMT_SIGNATURE` | registry path: no `x5c` |
 | `x5c` (optional) | Not available from NCrypt: no PCP property yields an AIK certificate. Windows can obtain one from Microsoft's AIK CA (TPM provisioning) or an enterprise CA with `certreq` key attestation, but that is a separate enrollment | nailed uses the registry path (§3) on Windows |
 
-**Registration (§3) on Windows.** `ek_cert` = `cngstore.EKCertificate()`
-(`NCRYPT_PCP_EKCERT_PROPERTY`, falling back to the `*_EKNVCERT` variants),
-`ak_pub` = the identity binding's public area. The activate step,
+**Registration (§3) on Windows.** `ek_cert` = `cngstore.EKCertificate()`:
+the TCG NV index (0x01C00002, then 0x01C0000A) read over TBS with go-tpm's
+Windows transport, as Windows itself does — the `NCRYPT_PCP_EKCERT_PROPERTY`
+/ `*_EKNVCERT` properties answer with eight pointer-sized bytes on Windows
+11 and are only a last resort. `ak_pub` = the identity binding's public area. The activate step,
 `TPM2_ActivateCredential`, is not a direct NCrypt call: the PCP exposes it as
 `NCRYPT_PCP_TPM12_IDACTIVATION_PROPERTY` on the AIK, taking the
 `TPM2B_ID_OBJECT ‖ TPM2B_ENCRYPTED_SECRET` pair (size prefixes included, as the
@@ -257,7 +276,7 @@ Windows backend uses. That is the next piece to build, after the checklist.
 
 **Wiring plan** (`runEnrollment` TODO): `Attester.Attest(keyAuthorization)` →
 `cngstore.ClaimSubject(nailed-identity, nailed-aik, SHA-256(keyAuthorization))`
-→ parse → `attobj.TPMStatement{Ver: "2.0", Alg: -257, Sig, CertInfo, PubArea}`;
+→ `pcpclaim.Unwrap` + parse → `attobj.TPMStatement{Ver: "2.0", Alg: -65535, Sig, CertInfo, PubArea}`;
 `Input.HardwareModule` from the registered AK; registration lazily on first
 enrollment when `device.json` has no `device_id`.
 
@@ -284,21 +303,43 @@ Phase 1–3 (blocking for the tool):
 9. Enumeration end: if `status` ever reports `CertEnumCertificatesInStore: …`, note the errno —
    `isEndOfStore` accepts `CRYPT_E_NOT_FOUND`, `ERROR_NO_MORE_FILES` and `EINVAL`.
 
-Phase 4 (spike):
+Phase 4 (`just vm smoke` runs these; `attest-claim` prints every check):
 
 10. `nailed attest-claim -create-aik -type authority -o auth.bin -idbinding-out bind.bin -ek-cert-out ek.der`
-    → `openssl x509 -inform der -in ek.der -noout -subject` parses (else the property returns
-    something other than one DER certificate — record the first bytes); `bind.bin` splits into
-    four parts and `Public` parses as a `TPMT_PUBLIC` (`go-tpm` `tpm2.Unmarshal`).
-11. `nailed attest-claim -type subject -nonce <64 hex> -o subj.bin` → the printout says kind
-    `key-attestation`, `TPMS_ATTEST magic true, type 0x8017`, whether the TPM2B prefixes are
-    present, the signature alg (`0x14` RSASSA expected) and a non-empty `keyBlob`. Confirm
-    `extraData == nonce` and that `sig` verifies over `certInfo` under the AIK's public key
-    (from `bind.bin`), e.g. with a small go-tpm program.
-12. `nailed attest-claim -type platform -o plat.bin` → kind `platform-attestation`, quote type
-    `0x8018`.
-13. Try the identity key as `-aik`: expect `NTE_NOT_SUPPORTED`/`NTE_BAD_KEY` (only identity keys
-    can be authorities) — this confirms the AIK requirement.
+    → `openssl x509 -inform der -in ek.der -noout -subject` parses; the output shows the claim
+    container around the identity binding and the AIK's creation attest "verifies under the AIK: true".
+11. `nailed attest-claim -type subject -nonce <64 hex> -o subj.bin` → `certInfo: TPMS_ATTEST type 0x8017`,
+    `matches nonce: true`, `certified name matches: true`, `public key matches the nailed-identity
+    container: true`, `sig: bare RSASSA hash 0x4 … verifies under the AIK: true — docs §1.1 alg -65535`.
+12. `nailed attest-claim -type platform -nonce <64 hex> -o plat.bin` → `kind platform-claim`, quote type
+    `0x8018` with the nonce, `pcrDigest … matches: true`, signature verifies under the AIK.
+13. The identity key as `-aik` fails inside the TPM with `TPM_RC_SCHEME` (0x80280092): only identity
+    keys can be authorities.
+
+### What the test VM corrected (2026-09-08, Windows 11 Pro 25H2 build 26200, swtpm TPM 2.0 rev 1.83)
+
+The first `just vm smoke` — the first time this code touched ncrypt.dll —
+passed phases 1–3 (so `dwKeySpec = 0` is right, no `CERT_NCRYPT_KEY_SPEC`
+guess needed) and failed five checks, all fixed since:
+
+- `status` said `TPM-backed: unknown`: `NCRYPT_IMPL_TYPE_PROPERTY` on a PCP
+  *key* handle is `NTE_NOT_SUPPORTED`; the *provider* handle returns
+  `NCRYPT_IMPL_HARDWARE_FLAG`. `HardwareBacked` asks the provider now.
+- The EK certificate properties answered with 8 pointer-sized bytes;
+  `EKCertificate` reads the NV index over TBS instead (above).
+- `NCRYPT_CLAIM_PLATFORM` with the AIK as subject was `E_INVALIDARG`; it
+  takes the AIK as *authority*, and returns the 'TPLA' layout, not
+  `PCP_PLATFORM_ATTESTATION_BLOB`.
+- Subject and authority claims are wrapped in the 'TSAK' container, the
+  certify signature is bare and the key blob is a `PCP_20_KEY_BLOB`
+  (layouts above); `pcpclaim` unwraps and decodes all of it and verifies
+  the signatures, pinned by the captured blobs in `internal/pcpclaim/testdata`.
+
+Still open on the contract side: the AIK's SHA-1 scheme means Windows
+statements carry `alg` RS1 (−65535); docs §1.1 and the RA's TPM verifier
+speak of RS256 for RSA AIKs and need to admit RS1 for the `windows` platform.
+`vm/pcpprobe` is the standalone probe that established the provider's
+behaviour; `just vm probe` runs it.
 
 ## Build & test
 
@@ -306,23 +347,28 @@ Phase 4 (spike):
 cd windows
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./... && GOOS=windows GOARCH=amd64 go vet ./...
 go test -race ./internal/records/ ./internal/pcpclaim/ ./internal/renewal/ ./internal/cngstore/   # Linux-runnable
-go test -run '^$' -fuzz '^FuzzParseKeyAttestation$' -fuzztime 30s ./internal/pcpclaim/
+go test -run '^$' -fuzz '^FuzzParseKeyAttestation$' -fuzztime 30s ./internal/pcpclaim/           # also FuzzParseContainer, FuzzParsePlatformClaim, FuzzParseKeyBlob, FuzzParseAttest, FuzzParsePublic
 just lint-module windows                                                                       # from the repo root
 go build -ldflags="-s -w" -o nailed.exe ./cmd/nailed                                           # ~8 MB PE32+ x86-64
 ```
 
 There is no CNG simulator; everything that touches ncrypt.dll/crypt32.dll is
-verified on real hardware per the checklist. A software-KSP test path
+verified on the Windows 11 test VM
+(UEFI, Secure Boot, swtpm TPM 2.0) described in `vm/README.md`:
+`just vm deploy`, `just vm run 'nailed status'`, `just vm smoke` (the
+checklist, phases 1–4, pass/fail per item). A software-KSP test path
 (`Microsoft Software Key Storage Provider`) could exercise the non-TPM logic
 on a Windows CI runner later.
 
 ## To-do / roadmap
 
-- **Run the hardware checklist** (blocking for everything above).
+- **RS1 in the contract and the RA** (docs §1.1 / `ra/internal/attest`): the
+  Windows AIK signs with SHA-1 (above).
 - **Enroll API (§7)**: when it lands, adapt `runEnrollment` only — see its
   `TODO(enroll-api)`; then `renew` becomes SSO-less and `revoke` gains the
   account path.
 - **Phase 4**: `ActivateCredential` via `PCP_TPM12_IDACTIVATION`, the `Attester`
-  implementation, lazy registration — after items 10–13 confirm the layouts.
+  implementation (`pcpclaim` now yields certInfo / sig / pubArea directly),
+  lazy registration.
 - **Optional later**: `LocalMachine` store via `-machine` (needs admin/UAC) for
   machine-level WiFi; a status tray app (macOS menu-bar analog).
