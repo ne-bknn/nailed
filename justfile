@@ -4,6 +4,7 @@
 # linux/Makefile for the .so).
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments
 
 go            := env("GO", "go")
 golangci_lint := env("GOLANGCI_LINT", `command -v golangci-lint 2>/dev/null || echo "$HOME/go/bin/golangci-lint"`)
@@ -107,6 +108,15 @@ check: fmt-check lint tidy-check test-short
 # Build the Linux CLI and PKCS#11 module (delegates to linux/Makefile).
 linux-artifacts:
     make -C linux all
+
+# Windows test VM on the libvirt host (windows/vm/README.md):
+# just vm create|wait-ready|deploy|smoke|run '<ps>'|ssh|screenshot|...
+vm *args:
+    windows/vm/vm.sh "$@"
+
+# Cross-compile the Windows CLI to windows/vm/build/nailed.exe.
+windows-exe:
+    windows/vm/vm.sh build
 
 clean:
     make -C linux clean
