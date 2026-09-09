@@ -1,6 +1,7 @@
-// Command ra runs the nailed registration authority (PLAN.md). Phase-0
-// skeleton: config from env, Postgres with migrate-on-boot, OpenBao
-// connection, health endpoint. The ACME surface lands in Phase 1.
+// Command nailed-ra runs the nailed registration authority (PLAN.md):
+// configuration from flags, NAILED_RA_* environment and
+// /etc/nailed-ra/config.yaml, Postgres with migrate-on-boot, an OpenBao
+// connection, and the ACME surface.
 package main
 
 import (
@@ -17,6 +18,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	api "github.com/openbao/openbao/api/v2"
+	"github.com/spf13/cobra"
+
+	"gitcode.cdek.tech/security/network/openvpn/svcconf"
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/oidc"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
@@ -29,6 +33,9 @@ import (
 	"github.com/ne-bknn/nailed/ra/migrations"
 )
 
+// version is stamped at build time (-ldflags "-X main.version=...").
+var version = "dev"
+
 const (
 	// Bound on how long a client may dribble request headers.
 	readHeaderTimeout = 5 * time.Second
@@ -39,24 +46,80 @@ const (
 )
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("ra exited", "err", err)
+	if err := newRootCmd().Execute(); err != nil {
+		slog.Error("nailed-ra exited", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func newRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:           "nailed-ra",
+		Short:         "nailed registration authority",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().String("config", "",
+		"YAML config file (default "+config.DefaultConfigFile()+" when present)")
+
+	runCmd := &cobra.Command{
+		Use:   "run",
+		Short: "run the registration authority",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := loadConfig(cmd)
+			if err != nil {
+				return err
+			}
+
+			return run(cfg)
+		},
+	}
+	config.RegisterFlags(runCmd.Flags())
+
+	versionCmd := &cobra.Command{
+		Use:   "version",
+		Short: "print the build version",
+		Args:  cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			_, err := fmt.Fprintln(cmd.OutOrStdout(), version)
+
+			return err
+		},
+	}
+
+	root.AddCommand(runCmd, versionCmd)
+
+	return root
+}
+
+// loadConfig resolves the configuration for run: an explicit --config wins;
+// otherwise the packaged default is used when it exists.
+func loadConfig(cmd *cobra.Command) (config.Config, error) {
+	file, err := cmd.Flags().GetString("config")
+	if err != nil {
+		return config.Config{}, fmt.Errorf("config flag: %w", err)
+	}
+
+	return config.Load(svcconf.LoadOptions{
+		Flags:      cmd.Flags(),
+		ConfigFile: svcconf.ResolveConfigFile(file, config.DefaultConfigFile()),
+	})
+}
+
+func run(cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := config.FromEnv()
-	if err != nil {
-		return err
-	}
+	// The redacted dump is the definitive list of what this process read.
+	slog.Info("effective configuration", "config", config.Spec().Redacted(cfg))
+
+	var err error
 
 	var pool *pgxpool.Pool
 	if cfg.PostgresDSN == "" {
-		slog.Warn("postgres disabled: RA_POSTGRES_DSN empty")
+		slog.Warn("postgres disabled: postgres_dsn empty")
 	} else {
 		if pool, err = openPostgres(ctx, cfg.PostgresDSN); err != nil {
 			return err
@@ -66,7 +129,7 @@ func run() error {
 
 	var bao *api.Client
 	if cfg.OpenBao.Addr == "" {
-		slog.Warn("openbao disabled: RA_OPENBAO_ADDR empty")
+		slog.Warn("openbao disabled: openbao.addr empty")
 	} else if bao, err = connectOpenBao(ctx, cfg.OpenBao); err != nil {
 		return err
 	}
@@ -77,10 +140,10 @@ func run() error {
 		return err
 	}
 
-	srv := &http.Server{Addr: cfg.HTTPAddr, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
+	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
-	slog.Info("listening", "addr", cfg.HTTPAddr)
+	slog.Info("listening", "addr", cfg.Listen)
 
 	select {
 	case err := <-errCh:

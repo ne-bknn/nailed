@@ -1,0 +1,38 @@
+[Unit]
+Description=nailed-ra: ACME registration authority for device-attested certificates
+Documentation=https://github.com/ne-bknn/nailed
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Settings live in /etc/nailed-ra/config.yaml (picked up automatically);
+# NAILED_RA_* environment variables and flags override it. The file holds the
+# OpenBao credentials and the Postgres DSN, so it is installed 0640
+# root:nailed-ra and never passed as flags.
+ExecStart=/usr/bin/nailed-ra run
+Restart=always
+RestartSec=2
+
+# Unprivileged: serves HTTP, talks to Postgres and OpenBao, and writes only
+# its state directory (the last-good CRL).
+User=nailed-ra
+Group=nailed-ra
+StateDirectory=nailed-ra
+NoNewPrivileges=true
+
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

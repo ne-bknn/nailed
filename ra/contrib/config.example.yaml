@@ -1,0 +1,63 @@
+# nailed-ra configuration (/etc/nailed-ra/config.yaml).
+#
+# Precedence: command-line flags > NAILED_RA_* environment variables > this
+# file > built-in defaults. Env names derive from the keys: attest.tpm_roots
+# is NAILED_RA_ATTEST_TPM_ROOTS. Durations use Go syntax (10m, 90s).
+#
+# This file holds credentials, so it is installed 0640 root:nailed-ra. None
+# of the secret keys below has a flag — they would show up in ps.
+#
+# The RA_* spellings that predate this file are still read, with a
+# deprecation warning per variable. They go away a release after
+# docs/ATTESTATION.md stops naming them.
+
+# HTTP listen address. Put the TLS reverse proxy in front of this.
+#listen: :8080
+
+# Public base URL clients reach the RA at, no trailing slash. Every ACME JWS
+# "url" header is validated against it, so it must match what clients use.
+external_url: https://trust.example.internal
+
+# Postgres. Empty disables Postgres entirely, which /healthz reports.
+postgres_dsn: "postgres://nailed_ra@127.0.0.1:5432/nailed_ra"
+
+# The issuing CA. Empty addr disables the CA connection. Authenticate with
+# either an AppRole pair or a pre-issued token — the RA refuses to start with
+# an address and neither.
+openbao:
+  addr: https://bao.example.internal:8200
+  #mount: pki_int
+  role_id: ""
+  secret_id: ""
+  # Dev-mode escape hatch; prefer the AppRole pair above.
+  #token: ""
+
+# Identity proofing for the enrollment portal. An empty issuer disables the
+# portal API.
+oidc:
+  issuer: https://idp.example.internal
+  client_id: nailed
+
+# CRL distribution cache.
+crl:
+  #refresh: 10m
+  # Last-good DER CRL across restarts. Set to "" to disable disk caching —
+  # an explicitly empty value means disabled, not "use the default".
+  #cache_path: /var/lib/nailed-ra/crl.der
+
+# Optional RFC 9773 explanationURL served with renewal information.
+#ari_explanation_url: https://docs.example.internal/renew
+
+# Attestation (docs/ATTESTATION.md §6).
+attest:
+  # strict verifies every device-attest-01 response. stub accepts them
+  # unverified and warns on each — lab use only, never on a real trust host.
+  #mode: strict
+  # PEM bundle file or directory of TPM vendor EK roots.
+  tpm_roots: /etc/nailed-ra/tpm-roots
+  # Optional PEM bundle for tpm-statement x5c chains.
+  #ak_roots: ""
+  # Apple App Attest: <teamID>.<bundleID>, and the embedded root override.
+  #apple_app_id: ""
+  #apple_root: ""
+  #apple_development: false
