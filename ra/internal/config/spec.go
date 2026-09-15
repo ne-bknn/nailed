@@ -31,6 +31,8 @@ func Spec() *svcconf.Spec {
 				Key: "postgres_dsn", Secret: true, Default: "",
 				Help: "Postgres DSN; empty disables Postgres",
 			},
+			{Key: "log_level", Default: "info", Help: "debug|info|warn|warning|error"},
+			{Key: "log_format", Default: "text", Help: "text|json"},
 			{
 				Key: "openbao.addr", Default: "",
 				Help: "OpenBao address; empty disables the CA connection",

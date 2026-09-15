@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -62,6 +63,8 @@ func TestDefaults(t *testing.T) {
 	want := config.Config{
 		Listen:      ":8080",
 		ExternalURL: "http://localhost:8080",
+		LogLevel:    "info",
+		LogFormat:   "text",
 		OpenBao:     config.OpenBao{Mount: "pki_int"},
 		CRL: config.CRL{
 			Refresh:   config.DefaultCRLRefresh,
@@ -71,6 +74,23 @@ func TestDefaults(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, cfg); diff != "" {
 		t.Errorf("defaults mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestGeneratedConfigDocsAreCurrent(t *testing.T) {
+	t.Parallel()
+	example, reference, err := config.GeneratedDocs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]byte{"../../contrib/config.example.yaml": example, "../../docs/config.md": reference} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if diff := cmp.Diff(string(want), string(got)); diff != "" {
+			t.Errorf("%s is stale; run go run ./cmd/configdoc (-want +got):\n%s", path, diff)
+		}
 	}
 }
 

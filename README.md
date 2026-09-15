@@ -76,7 +76,10 @@ This solution started as an OpenVPN management server, but evolved into a PKCS#1
 | `linux/` | Linux TPM 2.0 agent + in-process PKCS#11 module |
 | `windows/` | Windows TPM 2.0 provisioning tool (CNG, no PKCS#11) |
 | `enroll/` | shared enrollment client: OIDC PKCE login, EAB, ACME, attestation codec (`attobj`) |
-| `ra/` | the registration authority (ACME server + attestation + lifecycle) |
+| `ra/` | the registration authority (ACME server + attestation + lifecycle); generated startup configuration reference in `ra/docs/config.md` |
 | `docs/` | the attestation and lifecycle wire contract |
+
+From `ra/`, run `go run ./cmd/configdoc` after changing the RA configuration
+key table; its drift test checks the example and reference.
 
 Development: `just check` (format, lint, tidy, short tests), `just test-podman <module>` for the container-backed integration tests. CI: `.gitlab-ci.yml` (internal) and `.github/workflows/` (public).

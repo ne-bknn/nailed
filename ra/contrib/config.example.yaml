@@ -1,63 +1,91 @@
-# nailed-ra configuration (/etc/nailed-ra/config.yaml).
-#
-# Precedence: command-line flags > NAILED_RA_* environment variables > this
-# file > built-in defaults. Env names derive from the keys: attest.tpm_roots
-# is NAILED_RA_ATTEST_TPM_ROOTS. Durations use Go syntax (10m, 90s).
-#
-# This file holds credentials, so it is installed 0640 root:nailed-ra. None
-# of the secret keys below has a flag — they would show up in ps.
-#
-# The RA_* spellings that predate this file are still read, with a
-# deprecation warning per variable. They go away a release after
-# docs/ATTESTATION.md stops naming them.
+# Code generated from the svcconf key table; DO NOT EDIT.
 
-# HTTP listen address. Put the TLS reverse proxy in front of this.
-#listen: :8080
-
-# Public base URL clients reach the RA at, no trailing slash. Every ACME JWS
-# "url" header is validated against it, so it must match what clients use.
+# HTTP listen address
+# Environment: NAILED_RA_LISTEN; flag: --listen
+# Deprecated environment aliases: RA_HTTP_ADDR, RA_LISTEN
+listen: :8080
+# public base URL clients reach the RA at (no trailing slash)
+# Environment: NAILED_RA_EXTERNAL_URL; flag: --external-url
+# Deprecated environment aliases: RA_EXTERNAL_URL
 external_url: https://trust.example.internal
-
-# Postgres. Empty disables Postgres entirely, which /healthz reports.
-postgres_dsn: "postgres://nailed_ra@127.0.0.1:5432/nailed_ra"
-
-# The issuing CA. Empty addr disables the CA connection. Authenticate with
-# either an AppRole pair or a pre-issued token — the RA refuses to start with
-# an address and neither.
+# Postgres DSN; empty disables Postgres
+# Environment: NAILED_RA_POSTGRES_DSN; secret (no command-line flag)
+# Deprecated environment aliases: RA_POSTGRES_DSN
+postgres_dsn: postgres://nailed_ra@127.0.0.1:5432/nailed_ra
+# debug|info|warn|warning|error
+# Environment: NAILED_RA_LOG_LEVEL; flag: --log-level
+# Deprecated environment aliases: RA_LOG_LEVEL
+log_level: info
+# text|json
+# Environment: NAILED_RA_LOG_FORMAT; flag: --log-format
+# Deprecated environment aliases: RA_LOG_FORMAT
+log_format: text
 openbao:
+  # OpenBao address; empty disables the CA connection
+  # Environment: NAILED_RA_OPENBAO_ADDR; flag: --openbao-addr
+  # Deprecated environment aliases: RA_OPENBAO_ADDR
   addr: https://bao.example.internal:8200
-  #mount: pki_int
-  role_id: ""
-  secret_id: ""
-  # Dev-mode escape hatch; prefer the AppRole pair above.
-  #token: ""
-
-# Identity proofing for the enrollment portal. An empty issuer disables the
-# portal API.
+  # mount path of the issuing CA engine
+  # Environment: NAILED_RA_OPENBAO_MOUNT; flag: --openbao-mount
+  # Deprecated environment aliases: RA_OPENBAO_MOUNT
+  mount: pki_int
+  # AppRole role ID
+  # Environment: NAILED_RA_OPENBAO_ROLE_ID; flag: --openbao-role-id
+  # Deprecated environment aliases: RA_OPENBAO_ROLE_ID
+  role_id: replace-me
+  # AppRole secret ID (env or config file only)
+  # Environment: NAILED_RA_OPENBAO_SECRET_ID; secret (no command-line flag)
+  # Deprecated environment aliases: RA_OPENBAO_SECRET_ID
+  secret_id: replace-me
+  # pre-issued token, the dev-mode alternative to AppRole
+  # Environment: NAILED_RA_OPENBAO_TOKEN; secret (no command-line flag)
+  # Deprecated environment aliases: RA_OPENBAO_TOKEN
+  token: ""
 oidc:
+  # OIDC issuer; empty disables the portal API
+  # Environment: NAILED_RA_OIDC_ISSUER; flag: --oidc-issuer
+  # Deprecated environment aliases: RA_OIDC_ISSUER
   issuer: https://idp.example.internal
+  # OIDC client ID
+  # Environment: NAILED_RA_OIDC_CLIENT_ID; flag: --oidc-client-id
+  # Deprecated environment aliases: RA_OIDC_CLIENT_ID
   client_id: nailed
-
-# CRL distribution cache.
 crl:
-  #refresh: 10m
-  # Last-good DER CRL across restarts. Set to "" to disable disk caching —
-  # an explicitly empty value means disabled, not "use the default".
-  #cache_path: /var/lib/nailed-ra/crl.der
-
-# Optional RFC 9773 explanationURL served with renewal information.
-#ari_explanation_url: https://docs.example.internal/renew
-
-# Attestation (docs/ATTESTATION.md §6).
+  # CA poll interval for the CRL
+  # Environment: NAILED_RA_CRL_REFRESH; flag: --crl-refresh
+  # Deprecated environment aliases: RA_CRL_REFRESH
+  refresh: 10m0s
+  # last-good DER CRL across restarts; empty disables disk caching
+  # Environment: NAILED_RA_CRL_CACHE_PATH; flag: --crl-cache-path
+  # Deprecated environment aliases: RA_CRL_CACHE_PATH
+  # An explicitly empty environment value overrides the default.
+  cache_path: /var/lib/nailed-ra/crl.der
+# optional RFC 9773 explanationURL served with renewal information
+# Environment: NAILED_RA_ARI_EXPLANATION_URL; flag: --ari-explanation-url
+# Deprecated environment aliases: RA_ARI_EXPLANATION_URL
+ari_explanation_url: ""
 attest:
-  # strict verifies every device-attest-01 response. stub accepts them
-  # unverified and warns on each — lab use only, never on a real trust host.
-  #mode: strict
-  # PEM bundle file or directory of TPM vendor EK roots.
+  # strict|stub (stub accepts unverified attestations; lab use only)
+  # Environment: NAILED_RA_ATTEST_MODE; flag: --attest-mode
+  # Deprecated environment aliases: RA_ATTESTATION, RA_ATTEST_MODE
+  mode: strict
+  # PEM bundle file or directory of TPM vendor EK roots
+  # Environment: NAILED_RA_ATTEST_TPM_ROOTS; flag: --attest-tpm-roots
+  # Deprecated environment aliases: RA_ATTEST_TPM_ROOTS
   tpm_roots: /etc/nailed-ra/tpm-roots
-  # Optional PEM bundle for tpm-statement x5c chains.
-  #ak_roots: ""
-  # Apple App Attest: <teamID>.<bundleID>, and the embedded root override.
-  #apple_app_id: ""
-  #apple_root: ""
-  #apple_development: false
+  # PEM bundle file or directory for optional tpm-statement x5c chains
+  # Environment: NAILED_RA_ATTEST_AK_ROOTS; flag: --attest-ak-roots
+  # Deprecated environment aliases: RA_ATTEST_AK_ROOTS
+  ak_roots: ""
+  # PEM file overriding the embedded Apple App Attest root
+  # Environment: NAILED_RA_ATTEST_APPLE_ROOT; flag: --attest-apple-root
+  # Deprecated environment aliases: RA_ATTEST_APPLE_ROOT
+  apple_root: ""
+  # Apple App Attest app ID, <teamID>.<bundleID>
+  # Environment: NAILED_RA_ATTEST_APPLE_APP_ID; flag: --attest-apple-app-id
+  # Deprecated environment aliases: RA_ATTEST_APPLE_APP_ID
+  apple_app_id: ""
+  # accept the appattestdevelop AAGUID
+  # Environment: NAILED_RA_ATTEST_APPLE_DEVELOPMENT; flag: --attest-apple-development
+  # Deprecated environment aliases: RA_ATTEST_APPLE_DEVELOPMENT
+  apple_development: false

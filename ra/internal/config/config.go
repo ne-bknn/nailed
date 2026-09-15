@@ -24,6 +24,8 @@ type Config struct {
 	ExternalURL string `mapstructure:"external_url" validate:"required,url"`
 	// PostgresDSN enables Postgres when set.
 	PostgresDSN string `mapstructure:"postgres_dsn"`
+	LogLevel    string `mapstructure:"log_level"  validate:"oneof=debug info warn warning error"`
+	LogFormat   string `mapstructure:"log_format" validate:"oneof=text json"`
 
 	OpenBao OpenBao `mapstructure:"openbao"`
 	OIDC    OIDC    `mapstructure:"oidc"`

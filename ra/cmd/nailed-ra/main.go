@@ -6,8 +6,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -18,9 +19,14 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	api "github.com/openbao/openbao/api/v2"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
 
 	"gitcode.cdek.tech/security/network/openvpn/svcconf"
+	servicecli "gitcode.cdek.tech/security/network/openvpn/svcservice/cli"
+	"gitcode.cdek.tech/security/network/openvpn/svcservice/httpserver"
+	"gitcode.cdek.tech/security/network/openvpn/svcservice/logging"
+	servicerun "gitcode.cdek.tech/security/network/openvpn/svcservice/run"
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/oidc"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
@@ -35,6 +41,7 @@ import (
 
 // version is stamped at build time (-ldflags "-X main.version=...").
 var version = "dev"
+var commit, buildTime string
 
 const (
 	// Bound on how long a client may dribble request headers.
@@ -46,19 +53,26 @@ const (
 )
 
 func main() {
-	if err := newRootCmd().Execute(); err != nil {
-		slog.Error("nailed-ra exited", "err", err)
-		os.Exit(1)
-	}
+	os.Exit(execute(os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func newRootCmd() *cobra.Command {
+func execute(args []string, stdout, stderr io.Writer) int {
+	return servicecli.Execute("nailed-ra", newRootCmd(stdout, stderr), args, stderr)
+}
+
+func newRootCmd(stdout, stderr io.Writer) *cobra.Command {
 	root := &cobra.Command{
-		Use:           "nailed-ra",
-		Short:         "nailed registration authority",
+		Use:   "nailed-ra",
+		Short: "nailed registration authority",
+		Args:  cobra.NoArgs,
+		RunE: func(*cobra.Command, []string) error {
+			return servicecli.Usage(errors.New("a subcommand is required: run | config | version"))
+		},
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.SetOut(stdout)
+	root.SetErr(stderr)
 	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().String("config", "",
 		"YAML config file (default "+config.DefaultConfigFile()+" when present)")
@@ -70,26 +84,24 @@ func newRootCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg, err := loadConfig(cmd)
 			if err != nil {
-				return err
+				return servicecli.Usage(err)
 			}
-
-			return run(cfg)
+			logger, err := logging.New(stderr, cfg.LogLevel, cfg.LogFormat)
+			if err != nil {
+				return servicecli.Usage(err)
+			}
+			slog.SetDefault(logger)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			return run(ctx, cfg)
 		},
 	}
 	config.RegisterFlags(runCmd.Flags())
 
-	versionCmd := &cobra.Command{
-		Use:   "version",
-		Short: "print the build version",
-		Args:  cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			_, err := fmt.Fprintln(cmd.OutOrStdout(), version)
-
-			return err
-		},
-	}
-
-	root.AddCommand(runCmd, versionCmd)
+	root.AddCommand(runCmd,
+		servicecli.VersionCommand(servicecli.BuildInfo{Name: "nailed-ra", Version: version, Commit: commit, BuildTime: buildTime}),
+		servicecli.ConfigCommand(config.RegisterFlags, func(cmd *cobra.Command) (any, error) { cfg, err := loadConfig(cmd); return cfg, err }, func(value any) any { return config.Spec().Redacted(value) }),
+	)
 
 	return root
 }
@@ -108,23 +120,26 @@ func loadConfig(cmd *cobra.Command) (config.Config, error) {
 	})
 }
 
-func run(cfg config.Config) error {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+func run(ctx context.Context, cfg config.Config) error {
 	// The redacted dump is the definitive list of what this process read.
 	slog.Info("effective configuration", "config", config.Spec().Redacted(cfg))
 
 	var err error
 
 	var pool *pgxpool.Pool
+	safeToClosePool := true
+	defer func() {
+		if safeToClosePool && pool != nil {
+			pool.Close()
+		}
+	}()
 	if cfg.PostgresDSN == "" {
 		slog.Warn("postgres disabled: postgres_dsn empty")
 	} else {
 		if pool, err = openPostgres(ctx, cfg.PostgresDSN); err != nil {
 			return err
 		}
-		defer pool.Close()
+		// Closed after every worker and HTTP handler has stopped below.
 	}
 
 	var bao *api.Client
@@ -134,25 +149,32 @@ func run(cfg config.Config) error {
 		return err
 	}
 
+	ready := false
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "nailed_ra_build_info", Help: "Build information.", ConstLabels: prometheus.Labels{"version": version}}, func() float64 { return 1 }))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", healthz(pool, bao))
-	if err := mountACME(ctx, mux, cfg, pool, bao); err != nil {
-		return err
-	}
-
+	httpserver.Mount(mux, registry, func() (bool, string) { return readiness(pool, bao, cfg.OIDC.Issuer, ready) })
+	// Public ACME and attestation requests share this listener. Retain the
+	// service's header timeout without imposing the operator endpoint's short
+	// whole-request deadlines on issuance.
 	srv := &http.Server{Addr: cfg.Listen, Handler: mux, ReadHeaderTimeout: readHeaderTimeout}
-	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
-	slog.Info("listening", "addr", cfg.Listen)
-
-	select {
-	case err := <-errCh:
+	application, err := mountACME(ctx, mux, cfg, pool, bao)
+	if err != nil {
 		return err
-	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	ready = application != nil
+	var group servicerun.Group
+	group.Add("http server", servicerun.HTTP(srv))
+	if application != nil {
+		group.Add("crl refresh", func(workerCtx context.Context) error { return application.Run(workerCtx) })
+	}
+	slog.Info("listening", "addr", cfg.Listen)
+	stopped, runErr := group.Run(ctx, shutdownTimeout)
+	if !stopped {
+		safeToClosePool = false
+		return errors.Join(runErr, errors.New("shutdown timed out; workers still running"))
+	}
+	return runErr
 }
 
 // openPostgres applies pending migrations, then opens the pool the repos run
@@ -193,18 +215,18 @@ func connectOpenBao(ctx context.Context, cfg config.OpenBao) (*api.Client, error
 // inspectable.
 func mountACME(
 	ctx context.Context, mux *http.ServeMux, cfg config.Config, pool *pgxpool.Pool, bao *api.Client,
-) error {
+) (*app.App, error) {
 	switch {
 	case pool == nil || bao == nil:
 		slog.WarnContext(ctx, "acme api disabled: needs postgres and openbao")
-		return nil
+		return nil, nil
 	case cfg.OIDC.Issuer == "":
 		slog.WarnContext(ctx, "acme api disabled: RA_OIDC_ISSUER empty")
-		return nil
+		return nil, nil
 	}
 	verifier, err := oidc.New(ctx, cfg.OIDC.Issuer, cfg.OIDC.ClientID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	store, err := truststore.Load(truststore.Config{
 		TPMRoots:  cfg.Attest.TPMRoots,
@@ -212,7 +234,7 @@ func mountACME(
 		AppleRoot: cfg.Attest.AppleRoot,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if cfg.Attest.TPMRoots == "" {
 		slog.WarnContext(ctx, "no tpm vendor roots configured: tpm device registration will reject every ek")
@@ -246,13 +268,8 @@ func mountACME(
 	// (PLAN.md §2): plain HTTP on the same listener, no JWS, no token.
 	mux.Handle("/crl", a.Handler())
 	mux.Handle("/crl.der", a.Handler())
-	go func() {
-		if err := a.Run(ctx); err != nil {
-			slog.ErrorContext(ctx, "crl refresh loop exited", "err", err)
-		}
-	}()
 	slog.InfoContext(ctx, "acme api enabled", "external_url", cfg.ExternalURL)
-	return nil
+	return a, nil
 }
 
 func migrate(ctx context.Context, dsn string) (int, error) {
@@ -264,37 +281,29 @@ func migrate(ctx context.Context, dsn string) (int, error) {
 	return postgres.Migrate(ctx, conn, migrations.FS)
 }
 
-// healthz reports per-component health: disabled components are stated as
-// such; any enabled component failing turns the response 503.
-func healthz(pool *pgxpool.Pool, bao *api.Client) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), healthTimeout)
-		defer cancel()
-
-		pgStatus, pgOK := postgresHealth(ctx, pool)
-		baoStatus, baoOK := openbaoHealth(ctx, bao)
-		components := map[string]string{"postgres": pgStatus, "openbao": baoStatus}
-
-		w.Header().Set("Content-Type", "application/json")
-		status := "ok"
-		if !pgOK || !baoOK {
-			status = "degraded"
-			w.WriteHeader(http.StatusServiceUnavailable)
-		}
-		if err := json.NewEncoder(w).Encode(map[string]any{
-			"status":     status,
-			"components": components,
-		}); err != nil {
-			slog.ErrorContext(r.Context(), "healthz: write response", "err", err)
-		}
+func readiness(pool *pgxpool.Pool, bao *api.Client, issuer string, mounted bool) (bool, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), healthTimeout)
+	defer cancel()
+	if status, ok := postgresHealth(ctx, pool); !ok {
+		return false, "postgres: " + status
 	}
+	if status, ok := openbaoHealth(ctx, bao); !ok {
+		return false, "openbao: " + status
+	}
+	if issuer == "" {
+		return false, "oidc: disabled"
+	}
+	if !mounted {
+		return false, "acme api: disabled"
+	}
+	return true, ""
 }
 
 // postgresHealth is the /healthz line for Postgres: "disabled", "ok" or
 // "error: ...", plus whether it counts as healthy.
 func postgresHealth(ctx context.Context, pool *pgxpool.Pool) (string, bool) {
 	if pool == nil {
-		return "disabled", true
+		return "disabled", false
 	}
 	if err := pool.Ping(ctx); err != nil {
 		return "error: " + err.Error(), false
@@ -306,7 +315,7 @@ func postgresHealth(ctx context.Context, pool *pgxpool.Pool) (string, bool) {
 // error since it cannot sign.
 func openbaoHealth(ctx context.Context, bao *api.Client) (string, bool) {
 	if bao == nil {
-		return "disabled", true
+		return "disabled", false
 	}
 	resp, err := bao.Sys().HealthWithContext(ctx)
 	switch {
