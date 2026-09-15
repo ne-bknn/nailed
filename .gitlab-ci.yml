@@ -1,11 +1,11 @@
 include:
 - project: security/network/openvpn/ci
-  ref: v0.1.0
+  ref: v0.1.1
   file:
   - /templates/go.yml
   - /templates/deb.yml
 variables:
-  VPN_CI_REF: v0.1.0
+  VPN_CI_REF: v0.1.1
   GO_MODULE: ra
   VPN_APT_PACKAGES: libssl-dev
   VPN_APK_PACKAGES: openssl-dev
