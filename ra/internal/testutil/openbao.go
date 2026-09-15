@@ -112,8 +112,8 @@ func SetupPKI(t *testing.T, ctx context.Context, c *api.Client, tierOIDs map[str
 			"allow_any_name":      true,
 			"enforce_hostnames":   false,
 			paramKeyType:          "any",
-			paramTTL:              "24h",
-			"max_ttl":             "72h",
+			paramTTL:              "720h",
+			"max_ttl":             "2160h", // 90 days: tier 2 validity
 			"key_usage":           []string{"DigitalSignature"},
 			"ext_key_usage":       []string{"ClientAuth"},
 			"use_csr_common_name": false,

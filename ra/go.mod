@@ -3,7 +3,7 @@ module github.com/ne-bknn/nailed/ra
 go 1.26.4
 
 require (
-	gitcode.cdek.tech/security/network/openvpn/svcservice v0.1.0
+	gitcode.cdek.tech/security/network/openvpn/svcservice v0.1.1
 	github.com/coreos/go-oidc/v3 v3.20.0
 	github.com/go-jose/go-jose/v4 v4.1.4
 	github.com/google/go-tpm v0.9.9-0.20260124013517-8f8f42cba0de
@@ -117,7 +117,7 @@ replace github.com/ne-bknn/nailed/enroll => ../enroll
 replace github.com/ne-bknn/nailed/linux => ../linux
 
 require (
-	gitcode.cdek.tech/security/network/openvpn/svcconf v0.1.0
+	gitcode.cdek.tech/security/network/openvpn/svcconf v0.1.1
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/google/go-cmp v0.7.0
 	github.com/prometheus/client_golang v1.24.1
@@ -125,7 +125,7 @@ require (
 	github.com/spf13/pflag v1.0.10
 )
 
-// Local until svcconf v0.1.0 is tagged and reachable through the private
+// Local sibling development; CI resolves tagged modules through the private
 // proxy; drop this line then, the require above is already the real one.
 replace gitcode.cdek.tech/security/network/openvpn/svcconf => ../../svcconf
 

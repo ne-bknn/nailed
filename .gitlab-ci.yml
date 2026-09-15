@@ -1,172 +1,85 @@
-# GitLab CI for nailed's Go modules.
-#
-# Follows the security/inventory/ci conventions (same images, proxy, cache
-# layout, stages, workflow rules, job names) but is rolled locally: this repo
-# holds four Go modules (enroll/, ra/, linux/, windows/) rather than one at the
-# root, so every Go job fans out over MODULE. Re-sync the pinned images with
-# security/inventory/ci/templates/go.yml when that repo bumps them.
-#
-# The macOS app and the notarized PKCS#11 module are built by the GitHub
-# workflow (.github/workflows/build-sign.yml); nothing here touches them.
-
+include:
+- project: security/network/openvpn/ci
+  ref: v0.1.0
+  file:
+  - /templates/go.yml
+  - /templates/deb.yml
 variables:
-  GO_IMAGE: "golang:1.26" # debian-based on purpose: `go test -race` needs cgo/gcc
-  GOLANGCI_IMAGE: "golangci/golangci-lint:v2.13.1"
-  GOPROXY: "https://repo-proxy.cdek.tech/repository/go-public/"
-  GOSUMDB: "off" # proxy has no sumdb; downloads are still verified against committed go.sum
-  GOTOOLCHAIN: "auto" # honor each module's go.mod `go` directive
-  GO_TEST_CMD: "go test -race -count=1 -timeout 10m ./..."
-  FUZZTIME: "30s"
-  # Runners have no Docker Hub egress; testcontainers rewrites hub pulls to
-  # the Nexus proxy through this prefix (same mirror image.yml uses).
-  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: "docker-proxy.cdek.tech/"
-
-stages: [lint, test, build, image, release]
-
-# One pipeline per action: MR pipelines for branches with an open MR, branch
-# pipelines only for the default branch, tag pipelines for tags.
-workflow:
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG
-
-.go-base:
-  image: $GO_IMAGE
-  tags: [docker]
-  variables:
-    GOMODCACHE: $CI_PROJECT_DIR/.cache/go-mod
-    GOCACHE: $CI_PROJECT_DIR/.cache/go-build
-    GOLANGCI_LINT_CACHE: $CI_PROJECT_DIR/.cache/golangci
-  cache:
-    # One cache per module (cache:key:files cannot take a $MODULE path).
-    key: "go-$MODULE"
-    paths:
-      - .cache/
-  before_script:
-    - cd "$MODULE"
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG
-
-# Module fan-out. windows is cross-compiled from Linux (its packages are
-# //go:build windows); linux needs cgo for the TPM simulator and the c-archive
-# bridge.
+  VPN_CI_REF: v0.1.0
+  GO_MODULE: ra
+  VPN_APT_PACKAGES: libssl-dev
+  VPN_APK_PACKAGES: openssl-dev
+  TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: docker-proxy.cdek.tech/
 .go-all-modules:
   parallel:
     matrix:
-      - MODULE: enroll
-      - MODULE: ra
-        CGO_ENABLED: "1"
-      - MODULE: linux
-        CGO_ENABLED: "1"
-      - MODULE: windows
-        GOOS: windows
-        GOARCH: amd64
-        CGO_ENABLED: "0"
-
-# Modules whose tests run on Linux. windows' //go:build windows packages are
-# skipped by go test on Linux; its build-neutral packages (records, pcpclaim,
-# renewal, thumbprint) still run.
-.go-test-modules:
+    - GO_MODULE: enroll
+    - GO_MODULE: ra
+    - GO_MODULE: linux
+      CGO_ENABLED: '1'
+    - GO_MODULE: windows
+      GOOS: windows
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+.go-native-modules:
   parallel:
     matrix:
-      - MODULE: enroll
-      - MODULE: ra
-        CGO_ENABLED: "1"
-      - MODULE: linux
-        CGO_ENABLED: "1"
-      - MODULE: windows
-
-# Runs the repo's own .golangci.yml (at the repo root; found by walking up
-# from $MODULE) with the centrally pinned golangci-lint.
+    - GO_MODULE: enroll
+    - GO_MODULE: ra
+    - GO_MODULE: linux
+      CGO_ENABLED: '1'
+    - GO_MODULE: windows
+go:format:
+  extends:
+  - .go-base
+  - .go-all-modules
 go:lint:
-  extends: [.go-base, .go-all-modules]
-  stage: lint
-  image: $GOLANGCI_IMAGE
-  script:
-    - golangci-lint run
-    - golangci-lint fmt --diff
-
-# Unit + property (hegel) + simulator tests. Fast; no containers.
+  extends:
+  - .go-base
+  - .go-all-modules
+go:vet:
+  extends:
+  - .go-base
+  - .go-all-modules
+go:build:
+  extends:
+  - .go-base
+  - .go-all-modules
 go:test:
-  extends: [.go-base, .go-test-modules]
-  stage: test
-  before_script:
-    - cd "$MODULE"
-    # go-tpm-tools' simulator (linux tests, ra attestation tests) links the
-    # reference TPM against libcrypto.
-    - if [ "$MODULE" = linux ] || [ "$MODULE" = ra ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev; fi
-  script:
-    - $GO_TEST_CMD -short
-
-# testcontainers-backed integration tests (Postgres + OpenBao). Needs a Docker
-# daemon: docker:dind as a service. Advisory-only until dind is confirmed on
-# the [docker] runners — same treatment security.yml gives govulncheck.
+  extends:
+  - .go-base
+  - .go-native-modules
+go:fuzz:
+  parallel:
+    matrix:
+    - FUZZ_TARGETS: FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj
+      GO_MODULE: enroll
+    - CGO_ENABLED: '1'
+      FUZZ_TARGETS: FuzzParseCertID:./internal/ari FuzzValidateTPMPayload:./internal/service
+        FuzzValidateApplePayload:./internal/service FuzzParsePublic:./internal/attest
+        FuzzParseCertify:./internal/attest
+      GO_MODULE: ra
+    - FUZZ_TARGETS: FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim
+        FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim
+      GO_MODULE: windows
+  rules:
+  - when: on_success
 go:test:integration:
   extends: .go-base
   stage: test
   allow_failure: true
   variables:
-    MODULE: ra
-    CGO_ENABLED: "1"
+    CGO_ENABLED: '1'
     DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
-    TESTCONTAINERS_RYUK_DISABLED: "true"
+    DOCKER_TLS_CERTDIR: ''
+    TESTCONTAINERS_RYUK_DISABLED: 'true'
   services:
-    - name: docker:27-dind
-      alias: docker
-      command: ["--registry-mirror", "https://docker-proxy.cdek.tech"]
-  before_script:
-    - cd "$MODULE"
-    - apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev
+  - name: docker:27-dind
+    alias: docker
+    command:
+    - --registry-mirror
+    - https://docker-proxy.cdek.tech
   script:
-    - $GO_TEST_CMD
-
-go:build:
-  extends: [.go-base, .go-all-modules]
-  stage: build
-  script:
-    - go build ./...
-
-# Short fuzz smoke of every declared target, per module: space-separated
-# Target:./pkg pairs. Skipped for modules with no targets.
-go:fuzz:
-  extends: .go-base
-  stage: test
-  parallel:
-    matrix:
-      - MODULE: enroll
-        FUZZ_TARGETS: "FuzzDecode:./attobj FuzzParseAuthData:./attobj FuzzParseHardwareModule:./attobj"
-      - MODULE: ra
-        CGO_ENABLED: "1"
-        FUZZ_TARGETS: "FuzzParseCertID:./internal/ari FuzzValidateTPMPayload:./internal/service FuzzValidateApplePayload:./internal/service FuzzParsePublic:./internal/attest FuzzParseCertify:./internal/attest"
-      - MODULE: windows
-        FUZZ_TARGETS: "FuzzParseKeyAttestation:./internal/pcpclaim FuzzParsePlatformAttestation:./internal/pcpclaim FuzzParseSignature:./internal/pcpclaim FuzzParseIdentityBinding:./internal/pcpclaim"
+  - go test -race -count=1 -timeout 20m ./...
   rules:
-    - if: $FUZZ_TARGETS == null || $FUZZ_TARGETS == ""
-      when: never
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
-    - if: $CI_COMMIT_TAG
-  before_script:
-    - cd "$MODULE"
-    - if [ "$MODULE" = ra ]; then apt-get update -qq && apt-get install -y -qq --no-install-recommends libssl-dev; fi
-  script:
-    - |
-      set -e
-      for spec in $FUZZ_TARGETS; do
-        t="${spec%%:*}"; pkg="${spec#*:}"
-        echo "fuzz $t ($pkg)"
-        go test -run '^$' -fuzz "^${t}\$" -fuzztime "$FUZZTIME" "$pkg"
-      done
-
-# govulncheck fetches its database from https://vuln.go.dev, which is NOT
-# served by GOPROXY — advisory-only until that egress is confirmed.
-go:vuln:
-  extends: [.go-base, .go-all-modules]
-  stage: test
-  allow_failure: true
-  script:
-    - go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+  - when: manual

@@ -83,3 +83,18 @@ From `ra/`, run `go run ./cmd/configdoc` after changing the RA configuration
 key table; its drift test checks the example and reference.
 
 Development: `just check` (format, lint, tidy, short tests), `just test-podman <module>` for the container-backed integration tests. CI: `.gitlab-ci.yml` (internal) and `.github/workflows/` (public).
+
+## Shared VM packaging
+
+[nailed-ra packaging](../ci/README.md) uses the shared VPN CI project.
+`.release.json` generates the GoReleaser configuration and Debian lifecycle
+scripts; regenerate with `python3 ../ci/scripts/release_config.py .`.
+Packages contain a static binary, systemd unit and a default Debian conffile
+at `/etc/nailed-ra/config.yaml` (mode `0640`, `root:nailed-ra`). Fresh installs stay
+stopped until configured; upgrades retain service enablement and use dpkg's
+conffile handling. Protected version tags publish verified packages.
+Local build helpers need sibling `ci`, GoReleaser and Python with PyYAML.
+The `version` command reports the common version, full commit and timestamp.
+
+Use `just build-ra` for `bin/nailed-ra` or `just release-ra-snapshot` for
+`dist/nailed-ra_*.deb`. The Ansible RA role installs this package.

@@ -1,0 +1,18 @@
+{
+  "name": "nailed-ra",
+  "module": "ra",
+  "description": "ACME registration authority for device-attested certificates.",
+  "unit": "ra/contrib/nailed-ra.service",
+  "config": "ra/contrib/config.example.yaml",
+  "scripts": "ra/contrib/deb",
+  "contents": [
+    {
+      "dst": "/etc/nailed-ra/tpm-roots",
+      "type": "dir",
+      "file_info": {
+        "mode": 493
+      }
+    }
+  ],
+  "project": "nailed"
+}

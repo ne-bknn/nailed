@@ -32,6 +32,13 @@ testenv module:
 
 default: build
 
+# Host daemon builds use the same metadata and static flags as the Debian package.
+build-ra:
+    python3 ../ci/scripts/build.py . bin/nailed-ra
+
+release-ra-snapshot:
+    goreleaser release --snapshot --clean --skip=publish
+
 # Compile every module (windows cross-compiled).
 build:
     for m in {{modules}}; do \

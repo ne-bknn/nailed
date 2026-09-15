@@ -80,3 +80,14 @@ windows/nailed.exe
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+.vpn-ci/
+
+.cache/
+
+.ci.go.mod
+
+.ci.go.sum
+
+/dist/
+/bin/

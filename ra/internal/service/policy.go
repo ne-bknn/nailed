@@ -13,11 +13,11 @@ type Policy struct {
 	Tiers map[domain.Tier]domain.Policy
 }
 
-// Certificate validity per tier. Short so the CRL stays lean (PLAN.md §7);
-// must not exceed max_ttl on the matching OpenBao role.
+// Certificate validity per tier: one month for tier 1, three for tier 2.
+// Must not exceed max_ttl on the matching OpenBao role (PLAN.md §7).
 const (
-	tier1CertTTL = 24 * time.Hour
-	tier2CertTTL = 72 * time.Hour
+	tier1CertTTL = 30 * 24 * time.Hour
+	tier2CertTTL = 90 * 24 * time.Hour
 )
 
 // DefaultPolicy carries the Phase 1 profiles. The policy OIDs are placeholders
