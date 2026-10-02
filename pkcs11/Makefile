@@ -52,7 +52,7 @@ $(DYLIB): $(OBJS) $(BORINGSSL_LIBS)
 	$(CC) $(CFLAGS) $(INCLUDES) -c -o $@ $<
 
 # Dependencies
-nailed_pkcs11.o: nailed_pkcs11.c nailed_pkcs11_platform.h nailed_client.h
+nailed_pkcs11.o: nailed_pkcs11.c nailed_pkcs11_platform.h nailed_client.h nailed_token_info.h
 nailed_client.o: nailed_client.c nailed_client.h vendor/cjson/cJSON.h
 vendor/cjson/cJSON.o: vendor/cjson/cJSON.c vendor/cjson/cJSON.h
 

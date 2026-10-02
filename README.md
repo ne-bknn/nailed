@@ -49,6 +49,21 @@ pkcs11-id <serialized id>
 pkcs11-providers ~/.pkcs11_modules/libnailed_pkcs11.dylib
 ```
 
+The PKCS#11 model is selected automatically from the build target (`apple`,
+`linux`, or `windows`). Apple uses the `Secure Enclave` token label; TPM
+platforms use `TPM`. Serialized IDs therefore look like:
+
+```text
+nailed/apple/0000000000000001/Secure\x20Enclave/536563757265456E636C617665
+nailed/linux/0000000000000001/TPM/54504D
+```
+
+After upgrading from the old hardcoded Apple metadata, rerun
+`openvpn --show-pkcs11-ids <module>` and update `pkcs11-id` in your config.
+The metadata definitions live in `pkcs11/nailed_token_info.h`. Windows has
+metadata reserved for a future module; the current Windows client uses CNG
+with `cryptoapicert`, so it does not emit a PKCS#11 serialized ID.
+
 Currently the default Tunnelblick openvpn binary does not support PKCS#11; see below.
 
 

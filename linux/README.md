@@ -194,9 +194,6 @@ certificate so end-to-end tests can drive the registration against an RA.
 - **Real-hardware attestation run**: `enroll` against a strict-mode RA with a
   vendor EK certificate (the software TPM has none); `x5c` in the `tpm`
   statement is not emitted (the registry path is used).
-- **Token-info strings**: `../pkcs11/nailed_pkcs11.c` still reports
-  `model=Apple T2/M1`, `token=Secure Enclave`. Set Linux/TPM values (a small
-  edit or platform `#ifdef` in the shared module).
 - **Object visibility**: `C_FindObjects` gates *all* objects on a certificate
   being present (inherited from macOS). Fine for OpenVPN; consider exposing the
   public/private key objects pre-cert.

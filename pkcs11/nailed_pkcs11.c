@@ -1,9 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0
- * PKCS#11 implementation for nailed Secure Enclave signing
+ * PKCS#11 implementation for nailed hardware-backed signing
  */
 
 #include "nailed_pkcs11_platform.h"
 #include "nailed_client.h"
+#include "nailed_token_info.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -74,14 +75,6 @@ static size_t der_sig_to_raw(const uint8_t *der_sig, size_t der_len,
     DEBUG_LOG("der_sig_to_raw: converted %zu DER bytes to %zu raw bytes", der_len, raw_size);
     return raw_size;
 }
-
-/* Library info */
-#define NAILED_MANUFACTURER_ID    "nailed                          "
-#define NAILED_LIBRARY_DESC       "Nailed Secure Enclave PKCS#11   "
-#define NAILED_SLOT_DESC          "Nailed Secure Enclave Slot                                      "
-#define NAILED_TOKEN_LABEL        "Secure Enclave                  "
-#define NAILED_TOKEN_MODEL        "Apple T2/M1    "
-#define NAILED_TOKEN_SERIAL       "0000000000000001"
 
 /* Object handles */
 #define HANDLE_PRIVATE_KEY  1
@@ -688,7 +681,7 @@ CK_RV C_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                     }
                     case CKA_ID:
                     case CKA_LABEL: {
-                        const char *label = "SecureEnclave";
+                        const char *label = NAILED_OBJECT_LABEL;
                         size_t len = strlen(label);
                         if (attr->pValue && attr->ulValueLen >= len) {
                             memcpy(attr->pValue, label, len);
@@ -771,7 +764,7 @@ CK_RV C_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                     }
                     case CKA_ID:
                     case CKA_LABEL: {
-                        const char *label = "SecureEnclave";
+                        const char *label = NAILED_OBJECT_LABEL;
                         size_t len = strlen(label);
                         if (attr->pValue && attr->ulValueLen >= len) {
                             memcpy(attr->pValue, label, len);
@@ -910,7 +903,7 @@ CK_RV C_GetAttributeValue(CK_SESSION_HANDLE hSession, CK_OBJECT_HANDLE hObject,
                     }
                     case CKA_ID:
                     case CKA_LABEL: {
-                        const char *label = "SecureEnclave";
+                        const char *label = NAILED_OBJECT_LABEL;
                         size_t len = strlen(label);
                         if (attr->pValue && attr->ulValueLen >= len) {
                             memcpy(attr->pValue, label, len);
@@ -1531,4 +1524,3 @@ static CK_FUNCTION_LIST g_function_list = {
     .C_CancelFunction = C_CancelFunction,
     .C_WaitForSlotEvent = C_WaitForSlotEvent,
 };
-

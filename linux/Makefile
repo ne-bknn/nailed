@@ -47,7 +47,7 @@ $(ARCHIVE) $(HEADER): $(GO_SRCS)
 # --- PKCS#11 shared object ---
 so: $(SO)
 
-$(BUILD)/nailed_pkcs11.o: $(PKCS11)/nailed_pkcs11.c $(HEADER)
+$(BUILD)/nailed_pkcs11.o: $(PKCS11)/nailed_pkcs11.c $(PKCS11)/nailed_token_info.h $(HEADER)
 	$(CC) $(CFLAGS) $(INCLUDES) $(OPENSSL_CFLAGS) -c -o $@ $<
 
 $(BUILD)/backend_linux.o: pkcs11/backend_linux.c $(HEADER)
