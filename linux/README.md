@@ -175,6 +175,12 @@ Crypto: the shared module targets BoringSSL (`<openssl/mem.h>`); on Linux we
 link system OpenSSL with a one-line shim (`pkcs11/compat/openssl/mem.h`), so the
 C module compiles unmodified.
 
+The Linux module is linked with `-Wl,-z,nodelete`: its embedded Go runtime
+keeps background threads alive after `C_Finalize`, so the library must stay
+mapped until process exit even when a client calls `dlclose`. Without this,
+OpenVPN can crash after successfully listing certificates. `make test-pkcs11`
+checks finalize, close, and reload without requiring a provisioned TPM.
+
 Tests: `CGO_ENABLED=1 go test ./...` runs everything against the software TPM
 (`go-tpm-tools/simulator`, test-only): AK attributes, NV-provisioned EK
 certificates of both kinds, `credactivation.Generate` → `ActivateCredential`

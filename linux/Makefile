@@ -31,7 +31,7 @@ OPENSSL_LIBS   := $(shell pkg-config --libs libcrypto)
 
 GO_SRCS := $(shell find . -name '*.go' -not -path './$(BUILD)/*')
 
-.PHONY: all cli so test clean install
+.PHONY: all cli so test test-pkcs11 clean install
 all: cli so
 
 # --- Go artifacts ---
@@ -53,13 +53,22 @@ $(BUILD)/nailed_pkcs11.o: $(PKCS11)/nailed_pkcs11.c $(HEADER)
 $(BUILD)/backend_linux.o: pkcs11/backend_linux.c $(HEADER)
 	$(CC) $(CFLAGS) $(INCLUDES) $(OPENSSL_CFLAGS) -c -o $@ $<
 
-$(SO): $(BUILD)/nailed_pkcs11.o $(BUILD)/backend_linux.o $(ARCHIVE)
-	$(CC) -shared -o $@ $(BUILD)/nailed_pkcs11.o $(BUILD)/backend_linux.o \
+# Go runtime threads survive C_Finalize. Keep their code mapped after dlclose
+# (for example, when OpenVPN finishes --show-pkcs11-ids).
+$(SO): $(BUILD)/nailed_pkcs11.o $(BUILD)/backend_linux.o $(ARCHIVE) Makefile
+	$(CC) -shared -Wl,-z,nodelete -o $@ $(BUILD)/nailed_pkcs11.o $(BUILD)/backend_linux.o \
 		$(ARCHIVE) $(OPENSSL_LIBS) -lpthread -ldl
 
 # --- misc ---
-test:
+test: test-pkcs11
 	CGO_ENABLED=1 $(GO) test ./...
+
+$(BUILD)/test-pkcs11-unload: pkcs11/tests/unload.c $(PKCS11)/nailed_pkcs11_platform.h
+	mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ $< -ldl
+
+test-pkcs11: $(SO) $(BUILD)/test-pkcs11-unload
+	$(BUILD)/test-pkcs11-unload ./$(SO)
 
 INSTALL_DIR := $(HOME)/.pkcs11_modules
 install: $(SO)
