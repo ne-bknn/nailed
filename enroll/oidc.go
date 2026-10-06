@@ -187,7 +187,7 @@ func callbackHandler(state string, results chan<- callbackResult) http.HandlerFu
 		if res.err != nil {
 			http.Error(w, res.err.Error(), http.StatusBadRequest)
 		} else {
-			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			const doneMsg = "<html><body>Login complete — you can close this tab " +
 				"and return to the terminal.</body></html>"
 			_, _ = fmt.Fprint(w, doneMsg)
