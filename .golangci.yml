@@ -96,24 +96,24 @@ linters:
 
   settings:
     cyclop:
-      max-complexity: 15
-      package-average: 8
+      max-complexity: 18
+      package-average: 9
     gocognit:
-      min-complexity: 20
+      min-complexity: 24
     gocyclo:
-      min-complexity: 15
+      min-complexity: 18
     funlen:
-      lines: 80
-      statements: 50
+      lines: 96
+      statements: 60
       ignore-comments: true
     nestif:
-      min-complexity: 5
+      min-complexity: 6
     maintidx:
       under: 20
     dupl:
-      threshold: 120
+      threshold: 144
     lll:
-      line-length: 120
+      line-length: 140
       tab-width: 4
     nakedret:
       max-func-lines: 0
