@@ -35,7 +35,8 @@ type Config struct {
 	// renewal information.
 	ARIExplanationURL string `mapstructure:"ari_explanation_url" validate:"omitempty,url"`
 
-	Attest Attest `mapstructure:"attest"`
+	Attest     Attest     `mapstructure:"attest"`
+	Management Management `mapstructure:"management"`
 }
 
 // Attestation modes (docs/ATTESTATION.md §6).
@@ -97,5 +98,11 @@ type OpenBao struct {
 	RoleID   string `mapstructure:"role_id"`
 	SecretID string `mapstructure:"secret_id"`
 	// ...or a pre-issued token. One of the two is required when Addr is set.
+	Token string `mapstructure:"token"`
+}
+
+// Management enables central VPN identity registration; empty URL keeps standalone RA operation.
+type Management struct {
+	URL   string `mapstructure:"url" validate:"omitempty,url"`
 	Token string `mapstructure:"token"`
 }

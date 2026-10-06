@@ -28,6 +28,7 @@ import (
 	"gitcode.cdek.tech/security/network/openvpn/svcservice/logging"
 	servicerun "gitcode.cdek.tech/security/network/openvpn/svcservice/run"
 
+	"github.com/ne-bknn/nailed/ra/internal/adapter/management"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/oidc"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/openbao"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
@@ -166,7 +167,7 @@ func run(ctx context.Context, cfg config.Config) error {
 	var group servicerun.Group
 	group.Add("http server", servicerun.HTTP(srv))
 	if application != nil {
-		group.Add("crl refresh", func(workerCtx context.Context) error { return application.Run(workerCtx) })
+		group.Add("application workers", func(workerCtx context.Context) error { return application.Run(workerCtx) })
 	}
 	slog.Info("listening", "addr", cfg.Listen)
 	stopped, runErr := group.Run(ctx, shutdownTimeout)
@@ -246,6 +247,15 @@ func mountACME(
 		slog.WarnContext(ctx, "STUB challenge validator active: device attestation is NOT verified")
 		validator = service.StubChallengeValidator{}
 	}
+	var central port.Management
+	if cfg.Management.URL != "" {
+		if central, err = management.New(cfg.Management.URL, cfg.Management.Token, cfg.OIDC.Issuer); err != nil {
+			return nil, err
+		}
+		if err = (postgres.ManagementRepo{Pool: pool}).BindIssuer(ctx, cfg.OIDC.Issuer); err != nil {
+			return nil, err
+		}
+	}
 	a := app.New(app.Config{
 		ExternalURL:       cfg.ExternalURL,
 		OIDCIssuer:        cfg.OIDC.Issuer,
@@ -257,6 +267,7 @@ func mountACME(
 		AppleDevelopment:  cfg.Attest.AppleDevelopment,
 	}, app.Deps{
 		Pool:       pool,
+		Management: central,
 		CA:         openbao.New(bao, cfg.OpenBao.Mount),
 		Verifier:   verifier,
 		Validator:  validator,

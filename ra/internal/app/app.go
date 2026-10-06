@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/sync/errgroup"
 
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
 	"github.com/ne-bknn/nailed/ra/internal/controller/acmeapi"
@@ -51,13 +52,15 @@ type Deps struct {
 	Validator  port.ChallengeValidator
 	TrustStore port.AttestTrustStore
 	Now        func() time.Time
+	Management port.Management
 }
 
 // App is the composed RA: one mux carrying the ACME, portal and CRL routes,
 // plus the CRL refresh loop (Run).
 type App struct {
-	mux *http.ServeMux
-	crl *service.CRL
+	mux        *http.ServeMux
+	crl        *service.CRL
+	management *service.ManagementLinks
 }
 
 // Defaults for zero Config durations. The EAB and nonce windows are short by
@@ -73,6 +76,14 @@ func New(cfg Config, deps Deps) *App {
 	applyDefaults(&cfg, &deps)
 	repos := postgres.NewRepos(deps.Pool)
 	policy := service.DefaultPolicy()
+	var links *service.ManagementLinks
+	if deps.Management != nil {
+		links = &service.ManagementLinks{
+			Remote:  deps.Management,
+			Repo:    postgres.ManagementRepo{Pool: deps.Pool},
+			Devices: repos.Devices,
+		}
+	}
 
 	binding := &service.AccountBinding{
 		EABs:     repos.EABs,
@@ -94,6 +105,7 @@ func New(cfg Config, deps Deps) *App {
 		Policy:             policy,
 		Now:                deps.Now,
 		AllowUnattestedKey: stub,
+		Management:         links,
 	}
 	registration := &service.TPMRegistration{
 		Trust:         deps.TrustStore,
@@ -112,6 +124,7 @@ func New(cfg Config, deps Deps) *App {
 		Now:        deps.Now,
 	}
 	lc := newLifecycle(cfg, deps, repos)
+	lc.revocation.Management = links
 
 	mux := http.NewServeMux()
 	(&acmeapi.Handler{
@@ -136,7 +149,7 @@ func New(cfg Config, deps Deps) *App {
 	}).Register(mux)
 	(&crlapi.Handler{CRL: lc.crl, MaxAge: cfg.CRLRefresh, Now: deps.Now}).Register(mux)
 
-	return &App{mux: mux, crl: lc.crl}
+	return &App{mux: mux, crl: lc.crl, management: links}
 }
 
 // applyDefaults fills zero Config/Deps values (the short EAB/nonce windows of
@@ -213,10 +226,15 @@ func newLifecycle(cfg Config, deps Deps, repos *postgres.Repos) lifecycle {
 // Handler returns the composed HTTP handler.
 func (a *App) Handler() http.Handler { return a.mux }
 
-// Run drives the background work — the CRL refresh loop — until ctx is
-// done; cmd/ra runs it in a goroutine, tests call RefreshCRL instead.
+// Run drives CRL refresh and certificate publication until ctx is done.
+// Wait for both workers before the caller may close their database pool.
 func (a *App) Run(ctx context.Context) error {
-	return a.crl.Run(ctx)
+	group, ctx := errgroup.WithContext(ctx)
+	group.Go(func() error { return a.crl.Run(ctx) })
+	if a.management != nil {
+		group.Go(func() error { return a.management.Run(ctx) })
+	}
+	return group.Wait()
 }
 
 // RefreshCRL fetches the CRL from the CA once (the loop's single step).

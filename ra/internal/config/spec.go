@@ -1,10 +1,12 @@
 package config
 
 import (
-	"github.com/go-playground/validator/v10"
-	"github.com/spf13/pflag"
+	"errors"
+	"net/url"
 
 	"gitcode.cdek.tech/security/network/openvpn/svcconf"
+	"github.com/go-playground/validator/v10"
+	"github.com/spf13/pflag"
 )
 
 // Spec is the key table. Env names derive from the keys, so attest.tpm_roots
@@ -19,6 +21,8 @@ func Spec() *svcconf.Spec {
 		Name:             "nailed-ra",
 		EnvAliasPrefixes: []string{"RA_"},
 		Rows: []svcconf.Row{
+			{Key: "management.url", Default: "", Help: "central management HTTPS URL; empty disables integration"},
+			{Key: "management.token", Secret: true, Default: "", Help: "RA service token for management identity API"},
 			{
 				Key: "listen", Default: ":8080", EnvAliases: []string{"RA_HTTP_ADDR"},
 				Help: "HTTP listen address",
@@ -134,5 +138,28 @@ func DefaultConfigFile() string { return Spec().DefaultConfigFile() }
 func Load(opts svcconf.LoadOptions) (Config, error) {
 	var cfg Config
 
-	return cfg, Spec().Load(&cfg, opts)
+	if err := Spec().Load(&cfg, opts); err != nil {
+		return cfg, err
+	}
+	if cfg.Management.URL != "" || cfg.Management.Token != "" {
+		if cfg.Management.URL == "" || cfg.Management.Token == "" || cfg.OIDC.Issuer == "" {
+			return cfg, errors.New("management integration requires URL, token and OIDC issuer")
+		}
+		if err := validateManagementURL(cfg.Management.URL); err != nil {
+			return cfg, err
+		}
+	}
+	return cfg, nil
+}
+
+func validateManagementURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("invalid management URL")
+	}
+	local := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+	if u.Scheme != "https" && (u.Scheme != "http" || !local) {
+		return errors.New("management URL requires HTTPS")
+	}
+	return nil
 }

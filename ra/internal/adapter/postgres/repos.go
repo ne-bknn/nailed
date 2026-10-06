@@ -367,12 +367,12 @@ func (r CertificateRepo) Create(ctx context.Context, c domain.Certificate) error
 	_, err := r.pool.Exec(ctx,
 		`INSERT INTO certificates
 		   (serial, subject, tier, policy_oid, device_id, not_after, status, revoked_at, revocation_reason,
-		    account_id, not_before, issued_at, ari_cert_id, revocation_reason_code)
+		    account_id, not_before, issued_at, ari_cert_id, revocation_reason_code, management_pem)
 		 VALUES ($1, $2, $3, $4, NULLIF($5, ''), $6, $7, $8, $9,
-		         NULLIF($10, ''), $11, COALESCE($12, now()), NULLIF($13, ''), $14)`,
+		         NULLIF($10, ''), $11, COALESCE($12, now()), NULLIF($13, ''), $14, $15)`,
 		c.Serial, c.Subject, string(c.Tier), c.PolicyOID, c.DeviceID, c.NotAfter,
 		string(c.Status), c.RevokedAt, c.RevocationReason,
-		c.AccountID, nullTime(c.NotBefore), nullTime(c.IssuedAt), c.ARICertID, nullReason(c))
+		c.AccountID, nullTime(c.NotBefore), nullTime(c.IssuedAt), c.ARICertID, nullReason(c), c.ManagementPEM)
 	if err != nil {
 		return fmt.Errorf("certificate create: %w", err)
 	}

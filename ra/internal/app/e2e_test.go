@@ -39,6 +39,7 @@ import (
 	"github.com/ne-bknn/nailed/ra/internal/adapter/postgres"
 	"github.com/ne-bknn/nailed/ra/internal/adapter/truststore"
 	"github.com/ne-bknn/nailed/ra/internal/app"
+	"github.com/ne-bknn/nailed/ra/internal/port"
 	"github.com/ne-bknn/nailed/ra/internal/service"
 	"github.com/ne-bknn/nailed/ra/internal/testutil"
 	"github.com/ne-bknn/nailed/ra/internal/testutil/fakeapple"
@@ -633,7 +634,7 @@ func portalPost(t *testing.T, ctx context.Context, endpoint, idToken string, pay
 // startEnv brings up Postgres (migrated), OpenBao (PKI provisioned), the
 // fake IdP, the TPM simulator with a vendor EK CA, a synthetic Apple
 // hierarchy, and the strict + stub apps.
-func startEnv(t *testing.T, ctx context.Context) *env {
+func startEnv(t *testing.T, ctx context.Context, management ...port.Management) *env {
 	t.Helper()
 	e := &env{}
 
@@ -689,6 +690,9 @@ func startEnv(t *testing.T, ctx context.Context) *env {
 	// A nil Validator selects the strict service.Attestation (as cmd/ra
 	// does under RA_ATTESTATION=strict); the stub app passes the stub.
 	strictDeps := app.Deps{Pool: pool, CA: gw, Verifier: verifier, TrustStore: store}
+	if len(management) > 0 {
+		strictDeps.Management = management[0]
+	}
 	stubDeps := strictDeps
 	stubDeps.Validator = service.StubChallengeValidator{}
 	e.strict = newServer(t, func(base string) http.Handler {

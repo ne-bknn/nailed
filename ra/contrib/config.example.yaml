@@ -1,5 +1,14 @@
 # Code generated from the svcconf key table; DO NOT EDIT.
 
+management:
+  # central management HTTPS URL; empty disables integration
+  # Environment: NAILED_RA_MANAGEMENT_URL; flag: --management-url
+  # Deprecated environment aliases: RA_MANAGEMENT_URL
+  url: ""
+  # RA service token for management identity API
+  # Environment: NAILED_RA_MANAGEMENT_TOKEN; secret (no command-line flag)
+  # Deprecated environment aliases: RA_MANAGEMENT_TOKEN
+  token: ""
 # HTTP listen address
 # Environment: NAILED_RA_LISTEN; flag: --listen
 # Deprecated environment aliases: RA_HTTP_ADDR, RA_LISTEN

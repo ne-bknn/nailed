@@ -31,6 +31,7 @@ type Enrollment struct {
 	// app.New sets this exactly when the stub is wired. Never set it with
 	// service.Attestation.
 	AllowUnattestedKey bool
+	Management         *ManagementLinks
 }
 
 // ErrOrderNotReady maps to ACME orderNotReady: finalize before authorization.
@@ -142,6 +143,14 @@ func (s *Enrollment) Finalize(
 		return domain.Order{}, err
 	}
 
+	cn := s.Policy.SubjectCN(acc)
+	if s.Management != nil {
+		cn, err = s.Management.CommonName(ctx, acc, attested.DeviceID)
+		if err != nil {
+			return domain.Order{}, err
+		}
+	}
+
 	if err = order.TransitionTo(domain.OrderProcessing); err != nil {
 		return domain.Order{}, err
 	}
@@ -153,13 +162,20 @@ func (s *Enrollment) Finalize(
 	issued, err := s.CA.Sign(ctx, port.SignRequest{
 		Role:       pol.CARole,
 		CSR:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
-		CommonName: s.Policy.SubjectCN(acc),
+		CommonName: cn,
 		TTL:        pol.TTL,
 	})
 	if err != nil {
 		_ = order.TransitionTo(domain.OrderInvalid)
 		_ = s.Orders.Update(ctx, order)
 		return domain.Order{}, err
+	}
+	if s.Management != nil {
+		if err := checkIssuedIdentity(issued.CertPEM, cn); err != nil {
+			_ = order.TransitionTo(domain.OrderInvalid)
+			_ = s.Orders.Update(ctx, order)
+			return domain.Order{}, err
+		}
 	}
 	return s.recordIssued(ctx, order, acc, pol, attested, issued)
 }
@@ -202,13 +218,16 @@ func (s *Enrollment) recordIssued(
 	cert := domain.Certificate{
 		Serial:    issued.Serial,
 		AccountID: acc.ID,
-		Subject:   s.Policy.SubjectCN(acc),
+		Subject:   acc.Subject,
 		Tier:      acc.Tier,
 		PolicyOID: pol.PolicyOID,
 		DeviceID:  attested.DeviceID,
 		NotAfter:  issued.NotAfter,
 		IssuedAt:  s.Now(),
 		Status:    domain.CertActive,
+	}
+	if s.Management != nil {
+		cert.ManagementPEM = issued.CertPEM
 	}
 	if err := fillIssuedFields(&cert, issued.CertPEM); err != nil {
 		return domain.Order{}, err
@@ -223,6 +242,12 @@ func (s *Enrollment) recordIssued(
 	}
 	if err := s.Orders.Update(ctx, order); err != nil {
 		return domain.Order{}, err
+	}
+	if s.Management != nil {
+		if err := s.Management.Publish(ctx, cert); err != nil {
+			slog.WarnContext(ctx, "certificate issued; management publication pending",
+				"serial", cert.Serial, "err", err)
+		}
 	}
 	return order, nil
 }

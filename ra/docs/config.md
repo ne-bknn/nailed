@@ -19,6 +19,8 @@ Precedence: flags > environment > YAML file > defaults.
 | `listen` | `:8080` | `NAILED_RA_LISTEN` | `--listen` | HTTP listen address; deprecated env: RA_HTTP_ADDR, RA_LISTEN |
 | `log_format` | `text` | `NAILED_RA_LOG_FORMAT` | `--log-format` | text\|json; deprecated env: RA_LOG_FORMAT |
 | `log_level` | `info` | `NAILED_RA_LOG_LEVEL` | `--log-level` | debug\|info\|warn\|warning\|error; deprecated env: RA_LOG_LEVEL |
+| `management.token` | `(secret)` | `NAILED_RA_MANAGEMENT_TOKEN` | — | RA service token for management identity API; deprecated env: RA_MANAGEMENT_TOKEN |
+| `management.url` | `` | `NAILED_RA_MANAGEMENT_URL` | `--management-url` | central management HTTPS URL; empty disables integration; deprecated env: RA_MANAGEMENT_URL |
 | `oidc.client_id` | `` | `NAILED_RA_OIDC_CLIENT_ID` | `--oidc-client-id` | OIDC client ID; deprecated env: RA_OIDC_CLIENT_ID |
 | `oidc.issuer` | `` | `NAILED_RA_OIDC_ISSUER` | `--oidc-issuer` | OIDC issuer; empty disables the portal API; deprecated env: RA_OIDC_ISSUER |
 | `openbao.addr` | `` | `NAILED_RA_OPENBAO_ADDR` | `--openbao-addr` | OpenBao address; empty disables the CA connection; deprecated env: RA_OPENBAO_ADDR |

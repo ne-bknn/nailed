@@ -19,7 +19,7 @@ import (
 // certColumns is the full certificates projection; scanCertificate reads it.
 const certColumns = `serial, account_id, subject, tier, policy_oid, device_id,
 	not_before, not_after, issued_at, ari_cert_id,
-	status, revoked_at, revocation_reason_code, revocation_reason`
+	status, revoked_at, revocation_reason_code, revocation_reason, management_pem`
 
 // scanCertificate reads one certColumns row, mapping NULLs to zero values.
 func scanCertificate(row pgx.Row) (domain.Certificate, error) {
@@ -30,7 +30,7 @@ func scanCertificate(row pgx.Row) (domain.Certificate, error) {
 	var reasonCode *int
 	err := row.Scan(&c.Serial, &accountID, &c.Subject, &tier, &c.PolicyOID, &deviceID,
 		&notBefore, &c.NotAfter, &c.IssuedAt, &ariCertID,
-		&status, &c.RevokedAt, &reasonCode, &c.RevocationReason)
+		&status, &c.RevokedAt, &reasonCode, &c.RevocationReason, &c.ManagementPEM)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Certificate{}, port.NotFoundError{Entity: "certificate"}
 	}

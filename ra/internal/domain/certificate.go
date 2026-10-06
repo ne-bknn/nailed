@@ -84,12 +84,13 @@ func (r CRLReason) String() string {
 type Certificate struct {
 	// Serial is the issued serial as OpenBao reports it (colon-separated hex).
 	Serial string
+	// ManagementPEM is the public certificate retained for central publication; nil for standalone issuance.
+	ManagementPEM []byte
 	// AccountID is the ACME account the certificate was issued to. revokeCert
 	// with kid must come from it (RFC 8555 §7.6); empty for rows indexed
 	// before the lifecycle migration.
 	AccountID string
-	// Subject is the issued certificate subject DN, derived by PolicyService
-	// from the verified SSO identity — never from client-supplied fields.
+	// Subject is the owning OIDC subject. It remains stable when the certificate CN identifies a device.
 	Subject   string
 	Tier      Tier
 	PolicyOID string

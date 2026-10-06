@@ -31,7 +31,8 @@ type Revocation struct {
 	Now          func() time.Time
 	// OnRevoked runs after every successful revocation; the CRL service hooks
 	// its refresh here so the CRLDP reflects the revocation promptly.
-	OnRevoked func()
+	OnRevoked  func()
+	Management *ManagementLinks
 }
 
 // Sentinel errors; controllers map them to ACME problems / HTTP statuses.
@@ -89,6 +90,11 @@ func (s *Revocation) RevokeBySerial(
 	slog.InfoContext(ctx, "certificate revoked", "serial", serial, "reason", code.String(), "actor", actor)
 	if s.OnRevoked != nil {
 		s.OnRevoked()
+	}
+	if s.Management != nil {
+		if err := s.Management.Publish(ctx, cert); err != nil {
+			slog.WarnContext(ctx, "revoked certificate publication pending", "serial", cert.Serial, "err", err)
+		}
 	}
 	return cert, nil
 }

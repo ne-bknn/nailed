@@ -113,3 +113,8 @@ The `version` command reports the common version, full commit and timestamp.
 
 Use `just build-ra` for `bin/nailed-ra` or `just release-ra-snapshot` for
 `dist/nailed-ra_*.deb`. The Ansible RA role installs this package.
+
+## VPN management integration
+
+The RA can use central device identities and publish certificate state. See
+[RA management integration](ra/docs/MANAGEMENT.md) for configuration and rollout.
