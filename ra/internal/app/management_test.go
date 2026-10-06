@@ -147,3 +147,5 @@ func TestManagementEnrollmentE2E(t *testing.T) {
 		t.Fatal("issuer reassignment accepted")
 	}
 }
+
+func (*centralRegistry) UpdateProfile(context.Context, domain.Identity) error { return nil }

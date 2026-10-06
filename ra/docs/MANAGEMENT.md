@@ -5,6 +5,20 @@ this RA to the management-server identity API. Administration continues to
 use management's local WebAuthn login. Device owners continue to use the
 RA's configured OIDC issuer.
 
+After verifying an OIDC token, the RA sends `name`, `preferred_username`,
+`email`, and `email_verified` through `PUT /api/ra/people`, together with the
+configured issuer and verified subject. These are management UI labels;
+identity remains anchored to `(issuer, subject)`. Neither enabled flags nor
+central group memberships change. No raw token or arbitrary claims are stored.
+The shared enrollment client requests `openid profile email`.
+
+Profile publication is best effort with a two-second timeout. A failure is
+logged and retried on the next verified SSO request; there is no profile queue
+or directory sync worker. Existing users remain without labels until such a
+request. SSO-less certificate renewals preserve the last received labels;
+they do not fetch IdP claims. Missing claims in a later verified token clear
+the previous values. Management records when it last received the profile.
+
 Before signing, the RA registers the attested hardware device with
 `PUT /api/ra/devices/{id}`. Management returns a stable device CN and reserved
 IPv4 address. The RA persists that assignment in `management_devices`,

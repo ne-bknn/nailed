@@ -4,8 +4,11 @@ package domain
 // PolicyService derives subject/SAN fields from this — never from client input.
 type Identity struct {
 	// Subject is the IdP's stable subject claim (sub). The durable user key.
-	Subject string
-	Email   string
+	Subject       string
+	Email         string
+	EmailVerified bool
+	DisplayName   string
+	Username      string
 	// Groups are IdP group/role claims, used by PolicyService for authorization.
 	Groups []string
 }

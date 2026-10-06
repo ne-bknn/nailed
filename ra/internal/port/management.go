@@ -21,6 +21,7 @@ type ManagementDevice struct {
 
 // Management registers verified identity facts and publishes certificate state.
 type Management interface {
+	UpdateProfile(context.Context, domain.Identity) error
 	Register(context.Context, domain.Device) (ManagementDevice, error)
 	Publish(context.Context, domain.Certificate) error
 }

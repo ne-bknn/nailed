@@ -22,6 +22,10 @@ func TestWireContract(t *testing.T) {
 			t.Error(err)
 		}
 		switch r.URL.Path {
+		case "/api/ra/people":
+			if body["issuer"] != "https://id.example" || body["subject"] != "alice" || body["display_name"] != "Alice" || body["preferred_username"] != "asmith" || body["email"] != "alice@example.com" || body["email_verified"] != any(true) || len(body) != 6 {
+				t.Errorf("profile=%v", body)
+			}
 		case "/api/ra/devices/hw":
 			owner, ok := body["owner"].(map[string]any)
 			if !ok || owner["issuer"] != "https://id.example" || owner["subject"] != "alice" || body["platform"] != "linux" || len(body) != 2 {
@@ -50,7 +54,10 @@ func TestWireContract(t *testing.T) {
 	if err := client.Publish(t.Context(), domain.Certificate{Serial: "00:ab", DeviceID: "hw", ManagementPEM: []byte("public-pem"), Status: domain.CertRevoked}); err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 {
+	if err := client.UpdateProfile(t.Context(), domain.Identity{Subject: "alice", DisplayName: "Alice", Username: "asmith", Email: "alice@example.com", EmailVerified: true, Groups: []string{"never-forward"}}); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
 		t.Fatalf("calls=%d", calls)
 	}
 }

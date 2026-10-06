@@ -36,16 +36,22 @@ func (v *Verifier) Verify(ctx context.Context, rawIDToken string) (domain.Identi
 		return domain.Identity{}, fmt.Errorf("oidc: %w", err)
 	}
 	var claims struct {
-		Email  string   `json:"email"`
-		Groups []string `json:"groups"`
+		Email         string   `json:"email"`
+		EmailVerified bool     `json:"email_verified"`
+		Name          string   `json:"name"`
+		Username      string   `json:"preferred_username"`
+		Groups        []string `json:"groups"`
 	}
 	if err := token.Claims(&claims); err != nil {
 		return domain.Identity{}, fmt.Errorf("oidc: claims: %w", err)
 	}
 	identity := domain.Identity{
-		Subject: token.Subject,
-		Email:   claims.Email,
-		Groups:  claims.Groups,
+		Subject:       token.Subject,
+		Email:         claims.Email,
+		EmailVerified: claims.EmailVerified,
+		DisplayName:   claims.Name,
+		Username:      claims.Username,
+		Groups:        claims.Groups,
 	}
 	if !identity.Valid() {
 		return domain.Identity{}, errors.New("oidc: token has no subject")

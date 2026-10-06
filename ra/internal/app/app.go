@@ -126,6 +126,10 @@ func New(cfg Config, deps Deps) *App {
 	lc := newLifecycle(cfg, deps, repos)
 	lc.revocation.Management = links
 
+	verifier := deps.Verifier
+	if deps.Management != nil {
+		verifier = service.ProfileVerifier{Verifier: verifier, Management: deps.Management}
+	}
 	mux := http.NewServeMux()
 	(&acmeapi.Handler{
 		ACME:              acmeSvc,
@@ -138,7 +142,7 @@ func New(cfg Config, deps Deps) *App {
 		ARIExplanationURL: cfg.ARIExplanationURL,
 	}).Register(mux)
 	(&portalapi.Handler{
-		Verifier:     deps.Verifier,
+		Verifier:     verifier,
 		Binding:      binding,
 		ExternalURL:  cfg.ExternalURL,
 		OIDCIssuer:   cfg.OIDCIssuer,

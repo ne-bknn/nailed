@@ -206,7 +206,7 @@ func buildAuthURL(doc discoveryDoc, cfg LoginConfig, pkce pkceParams, redirectUR
 		"response_type":         {"code"},
 		"client_id":             {cfg.ClientID},
 		"redirect_uri":          {redirectURI},
-		"scope":                 {"openid email"},
+		"scope":                 {"openid profile email"},
 		"state":                 {pkce.state},
 		"code_challenge":        {pkce.challenge},
 		"code_challenge_method": {"S256"},
