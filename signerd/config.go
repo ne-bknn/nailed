@@ -2,7 +2,6 @@ package signerd
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -94,58 +93,6 @@ func LoadEngine(ctx context.Context, s *Store, dir string, limits Limits) (*Engi
 		return lists.Check([]*x509.Certificate{engine.issuers[domain].Certificate, root}, time.Now())
 	}
 	return engine, nil
-}
-
-// Trust loads a management-only trust anchor and both levels of cached CRLs.
-// Expired CRLs are retained for rollback checks and cause normal calls to fail.
-func Trust(dir string) (*x509.CertPool, *mtls.CRLs, error) {
-	rootRaw, err := os.ReadFile(filepath.Join(dir, "management", "root.pem"))
-	if err != nil {
-		return nil, nil, err
-	}
-	root, err := pki.Certificate(rootRaw)
-	if err != nil {
-		return nil, nil, err
-	}
-	issuerRaw, err := os.ReadFile(filepath.Join(dir, "management", "issuer.pem"))
-	if err != nil {
-		return nil, nil, err
-	}
-	issuer, err := pki.Certificate(issuerRaw)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err = issuer.CheckSignatureFrom(root); err != nil {
-		return nil, nil, err
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(root)
-	lists := &mtls.CRLs{}
-	if err = lists.Load(root, filepath.Join(dir, "management", "root.crl"), time.Now()); err != nil {
-		return nil, nil, err
-	}
-	if err = lists.Load(issuer, filepath.Join(dir, "management", "issuer.crl"), time.Now()); err != nil {
-		return nil, nil, err
-	}
-	return pool, lists, nil
-}
-
-// ServiceCertificate reads a leaf+intermediate chain and protected private key.
-func ServiceCertificate(dir string) (tls.Certificate, error) {
-	pointer, err := os.ReadFile(filepath.Join(dir, "current"))
-	if err == nil {
-		if !identifier.MatchString(string(pointer)) {
-			return tls.Certificate{}, ErrInvalid
-		}
-		dir = filepath.Join(dir, "renewals", string(pointer))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return tls.Certificate{}, err
-	}
-	keyPath := filepath.Join(dir, "key.pem")
-	if _, err := pki.ReadKey(keyPath); err != nil {
-		return tls.Certificate{}, err
-	}
-	return tls.LoadX509KeyPair(filepath.Join(dir, "certificate.pem"), keyPath)
 }
 
 // RefreshLocalCRLs publishes issuer CRLs for colocated consumers and refreshes

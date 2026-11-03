@@ -149,9 +149,10 @@ idempotency conflict, and 503 unavailable. Internal/database details are not ret
 | `GET /api/v1/issuers/{vpn\|management}` | Authenticated management services |
 | `GET /api/v1/crls/{vpn\|management\|vpn-root\|management-root}` | Management services; signed-CRL recovery exception below |
 
-Request structures and Go clients live in `protocol.go` and `client.go`.
-Control/gateway method authorization is in management's `serviceauth` package;
-production gateway handlers remain step 3. Issuance never calls control back for a
+Request structures and Go clients live in `svcservice/signerclient`;
+`protocol.go` retains signer-facing aliases. Control/gateway method authorization
+is in management's `serviceauth` package, and `control/httpapi` installs it on the
+step-3 target listener. Issuance never calls control back for a
 permit. Control remains responsible for device authorization and ban races.
 
 ## Durability and revocation
@@ -183,9 +184,9 @@ This exception does not allow issuance, renewal, or other API operations. Expire
 TLS certificates still require operator recovery.
 
 Refresh a service's cache with `vpnctl pki crl-refresh` using the same URL, identity,
-trust directory and service-directory flags as renewal. Public CRL objects can be
-exported to OpenVPN's CRL file by the gateway integration in step 3; actual OpenVPN
-CRL enforcement and expiry tests remain there.
+trust directory and service-directory flags as renewal. The step-3 `vpn-crl-publisher` maintains a PEM bundle for OpenVPN using a separate
+reader identity. Real OpenVPN tests cover revocation, certificate/CRL expiry and
+refreshed CRLs; see the [gateway guide](../../management-server/docs/gateway-runtime.md).
 
 Root CRLs require explicit offline maintenance before their yearly expiry:
 
@@ -246,5 +247,5 @@ CI includes signer format/lint/vet/build tests, a Testcontainers integration job
 and separate signer package artifacts. CI supplies only the Docker daemon;
 PostgreSQL startup, TLS provisioning and cleanup belong to the test harness. No
 signer publishing or deployment job is enabled.
-Publish the updated shared library as `svcservice v0.1.3` before running consumer
+Publish the updated shared library as `svcservice v0.1.4` before running consumer
 pipelines: local sibling replacements work now, while CI resolves pinned tags.

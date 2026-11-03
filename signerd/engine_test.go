@@ -19,6 +19,7 @@ import (
 
 	"gitcode.cdek.tech/security/network/openvpn/svcservice/mtls"
 	"gitcode.cdek.tech/security/network/openvpn/svcservice/pki"
+	"gitcode.cdek.tech/security/network/openvpn/svcservice/signerclient"
 )
 
 func fixture(t *testing.T) (*Engine, BootstrapOptions, string) {
@@ -228,7 +229,7 @@ func TestRenewalRotatesKeyWithoutChangingAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Equal(leaf.RawSubjectPublicKeyInfo, renewed.RawSubjectPublicKeyInfo) || !equalAuthority(leaf, renewed) {
+	if bytes.Equal(leaf.RawSubjectPublicKeyInfo, renewed.RawSubjectPublicKeyInfo) || !signerclient.SameAuthority(leaf, renewed) {
 		t.Fatal("renewal failed to rotate key or changed authority")
 	}
 	old, err := e.renewalSource(t.Context(), e.store.pool, pki.Fingerprint(leaf.Raw))
@@ -378,7 +379,7 @@ func TestRealMTLSAuthorizationRecoveryAndRenewal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := control.http.Do(req)
+		response, err := testTransport(t, o, "control", false).Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -568,13 +569,30 @@ func TestRecoveryClientCannotCallOrdinaryMethods(t *testing.T) {
 	t.Parallel()
 	e, o, _ := fixture(t)
 	server, _ := testServer(t, e, o)
-	client, _ := testClient(t, o, server.URL, "control")
+	client := testTransport(t, o, "control", true)
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/issuers/vpn", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response, err := client.recovery.Do(request); err == nil {
+	if response, err := client.Do(request); err == nil {
 		response.Body.Close()
 		t.Fatal("CRL exception used for ordinary method")
 	}
+}
+
+func testTransport(t *testing.T, o BootstrapOptions, service string, recovery bool) *http.Client {
+	t.Helper()
+	roots, lists, err := Trust(o.Directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := ServiceCertificate(filepath.Join(o.Directory, "services", service))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := mtls.Client(cert, roots, "spiffe://test/service/signer/primary", lists, recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

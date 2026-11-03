@@ -3,7 +3,7 @@ module github.com/ne-bknn/nailed/signerd
 go 1.26.4
 
 require (
-	gitcode.cdek.tech/security/network/openvpn/svcservice v0.1.3
+	gitcode.cdek.tech/security/network/openvpn/svcservice v0.1.4
 	github.com/jackc/pgx/v5 v5.10.0
 	github.com/prometheus/client_golang v1.24.1
 	github.com/testcontainers/testcontainers-go v0.44.0
