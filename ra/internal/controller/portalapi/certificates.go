@@ -61,7 +61,7 @@ func toCertificateDTO(c *domain.Certificate) certificateDTO {
 // bearerIdentity authenticates the request; on failure the error response is
 // already written and ok is false.
 func (h *Handler) bearerIdentity(w http.ResponseWriter, r *http.Request) (domain.Identity, bool) {
-	rawToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	rawToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), h.tokenPrefix())
 	if !ok || rawToken == "" {
 		httpError(w, http.StatusUnauthorized, "missing bearer token")
 		return domain.Identity{}, false

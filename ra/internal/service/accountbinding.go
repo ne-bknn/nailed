@@ -20,8 +20,9 @@ import (
 // AccountBinding mints EAB credentials after SSO and binds ACME accounts to
 // identities at newAccount (PLAN.md §4, §8).
 type AccountBinding struct {
-	EABs     port.EABRepo
-	Accounts port.AccountRepo
+	Authority port.EnrollmentAuthority
+	EABs      port.EABRepo
+	Accounts  port.AccountRepo
 	// EABTTL bounds the SSO→enrollment window (short-lived, PLAN.md §9).
 	EABTTL time.Duration
 	Now    func() time.Time
@@ -81,6 +82,11 @@ func (s *AccountBinding) BindAccount(
 
 	existing, err := s.Accounts.GetByThumbprint(ctx, thumbprint)
 	if err == nil {
+		if s.Authority != nil {
+			if err = s.Authority.AuthorizeAccount(ctx, existing.Subject, thumbprint, true); err != nil {
+				return domain.Account{}, false, err
+			}
+		}
 		return existing, false, nil
 	}
 	var notFound port.NotFoundError
@@ -94,6 +100,11 @@ func (s *AccountBinding) BindAccount(
 	}
 	if err = cred.Usable(s.Now()); err != nil {
 		return domain.Account{}, false, fmt.Errorf("%w: %w", ErrEABInvalid, err)
+	}
+	if s.Authority != nil {
+		if err = s.Authority.AuthorizeAccount(ctx, cred.Subject, thumbprint, false); err != nil {
+			return domain.Account{}, false, err
+		}
 	}
 	consumed, err := s.EABs.Consume(ctx, cred.KeyID)
 	if err != nil {

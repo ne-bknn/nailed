@@ -14,8 +14,11 @@ import (
 
 // PortalConfig is what the RA advertises at /portal/config.
 type PortalConfig struct {
-	Issuer   string `json:"issuer"`
-	ClientID string `json:"client_id"`
+	ControlURL string `json:"control_url"`
+	GatewayID  string `json:"gateway_id"`
+	RAID       string `json:"ra_id"`
+	Issuer     string `json:"issuer"`
+	ClientID   string `json:"client_id"`
 }
 
 // EAB is a minted external-account-binding credential plus the tier's ACME
@@ -45,7 +48,7 @@ func FetchPortalConfig(ctx context.Context, client *http.Client, raURL string) (
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&cfg); err != nil {
 		return PortalConfig{}, fmt.Errorf("enroll: portal config: %w", err)
 	}
-	if cfg.Issuer == "" || cfg.ClientID == "" {
+	if cfg.ControlURL == "" && (cfg.Issuer == "" || cfg.ClientID == "") {
 		return PortalConfig{}, fmt.Errorf("enroll: portal config incomplete: %+v", cfg)
 	}
 	return cfg, nil
@@ -61,10 +64,12 @@ func MintEAB(ctx context.Context, client *http.Client, raURL, idToken, tier stri
 	if err != nil {
 		return EAB{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+idToken)
+	req.Header.Set("Authorization", portalAuthorization(idToken))
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := client.Do(req)
+	secure := *client
+	secure.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := secure.Do(req)
 	if err != nil {
 		return EAB{}, fmt.Errorf("enroll: mint eab: %w", err)
 	}

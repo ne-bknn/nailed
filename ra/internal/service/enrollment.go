@@ -17,6 +17,7 @@ import (
 // Enrollment is the spine (PLAN.md §4): challenge validation on one end,
 // finalize → CA signing → persistence on the other.
 type Enrollment struct {
+	Authority  port.EnrollmentAuthority
 	Orders     port.OrderRepo
 	Authzs     port.AuthzRepo
 	Challenges port.ChallengeRepo
@@ -151,8 +152,13 @@ func (s *Enrollment) Finalize(
 		}
 	}
 
-	if err = order.TransitionTo(domain.OrderProcessing); err != nil {
-		return domain.Order{}, err
+	if order.State != domain.OrderProcessing {
+		if err = order.TransitionTo(domain.OrderProcessing); err != nil {
+			return domain.Order{}, err
+		}
+	}
+	if len(order.CSR) > 0 && !bytes.Equal(order.CSR, csrDER) {
+		return domain.Order{}, ErrBadCSR
 	}
 	order.CSR = csrDER
 	if err = s.Orders.Update(ctx, order); err != nil {
@@ -160,12 +166,17 @@ func (s *Enrollment) Finalize(
 	}
 
 	issued, err := s.CA.Sign(ctx, port.SignRequest{
-		Role:       pol.CARole,
+		Role:    pol.CARole,
+		OrderID: order.ID, PersonID: acc.Subject, AccountHash: acc.Thumbprint,
+		DeviceID: attested.DeviceID, AttestedKey: attested.AttestedPub,
 		CSR:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}),
 		CommonName: cn,
 		TTL:        pol.TTL,
 	})
 	if err != nil {
+		if s.Authority != nil {
+			return domain.Order{}, err
+		}
 		_ = order.TransitionTo(domain.OrderInvalid)
 		_ = s.Orders.Update(ctx, order)
 		return domain.Order{}, err
@@ -190,7 +201,7 @@ func (s *Enrollment) readyOrder(ctx context.Context, orderID string, acc domain.
 	if order.AccountID != acc.ID {
 		return domain.Order{}, errors.New("order belongs to another account")
 	}
-	if order.State != domain.OrderReady {
+	if order.State != domain.OrderReady && (s.Authority == nil || order.State != domain.OrderProcessing) {
 		return domain.Order{}, ErrOrderNotReady
 	}
 	return order, nil
@@ -226,14 +237,20 @@ func (s *Enrollment) recordIssued(
 		IssuedAt:  s.Now(),
 		Status:    domain.CertActive,
 	}
-	if s.Management != nil {
+	if s.Management != nil || s.Authority != nil {
 		cert.ManagementPEM = issued.CertPEM
 	}
 	if err := fillIssuedFields(&cert, issued.CertPEM); err != nil {
 		return domain.Order{}, err
 	}
 	if err := s.Certs.Create(ctx, cert); err != nil {
-		return domain.Order{}, err
+		if s.Authority == nil {
+			return domain.Order{}, err
+		}
+		old, readErr := s.Certs.Get(ctx, cert.Serial)
+		if readErr != nil || old.AccountID != cert.AccountID || !bytes.Equal(old.ManagementPEM, cert.ManagementPEM) {
+			return domain.Order{}, err
+		}
 	}
 
 	order.Serial = issued.Serial

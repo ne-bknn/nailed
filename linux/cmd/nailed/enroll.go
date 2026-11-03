@@ -101,32 +101,41 @@ func enrollPreflight(pinFlag string) (*identity.Manager, error) {
 	return m, nil
 }
 
-// enrollSession is one enroll run against one RA. The ID token is obtained
+// enrollSession is one enroll run against one RA. The key-bound grant is obtained
 // lazily and at most once: registration and account creation share it, and a
 // run that needs neither never opens the browser.
 type enrollSession struct {
-	ctx     context.Context //nolint:containedctx // one CLI invocation; the session is the call scope
-	client  *http.Client
-	m       *identity.Manager
-	ra      string
-	tier    string
-	idToken string
+	ctx        context.Context //nolint:containedctx // one CLI invocation; the session is the call scope
+	client     *http.Client
+	m          *identity.Manager
+	ra         string
+	tier       string
+	idToken    string
+	accountKey crypto.Signer
 }
 
-// token runs the browser login on first use.
+// token obtains OIDC plus local-MFA approval for both local keys on first use.
 func (s *enrollSession) token() (string, error) {
 	if s.idToken != "" {
 		return s.idToken, nil
 	}
-	cfg, err := enroll.FetchPortalConfig(s.ctx, s.client, s.ra)
+
+	if s.accountKey == nil {
+		key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if e != nil {
+			return "", e
+		}
+		s.accountKey = key
+	}
+	csr, err := s.m.CSR("nailed")
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(os.Stderr, "Logging in via %s ...\n", cfg.Issuer)
-	tok, err := enroll.Login(s.ctx, enroll.LoginConfig{Issuer: cfg.Issuer, ClientID: cfg.ClientID})
+	tok, err := enroll.AuthorizeEnrollment(s.ctx, s.client, s.ra, csr, s.accountKey)
 	if err != nil {
 		return "", err
 	}
+
 	s.idToken = tok
 	return tok, nil
 }
@@ -214,10 +223,7 @@ func (s *enrollSession) obtainCertificate() (*enroll.Result, error) {
 	}
 	// The ACME account key is a software key: it authenticates the protocol,
 	// not the device. It is persisted so renewals need no SSO.
-	key, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
+	key = s.accountKey
 	fmt.Fprintf(os.Stderr, "Enrolling (%s) on a new account ...\n", s.tier)
 	res, err := runOrder(s.ctx, s.m, eab.Directory, key, "", &eab)
 	if err != nil {
@@ -254,6 +260,10 @@ func runOrder(
 		cn = "nailed"
 	}
 	return enroll.Enroll(ctx, enroll.Input{
+		HTTPClient: &http.Client{Timeout: enrollHTTPTimeout},
+		Progress: func(stage string) {
+			fmt.Fprintf(os.Stderr, "  %s ...\n", stage)
+		},
 		Directory:      directory,
 		EAB:            eab,
 		AccountKey:     key,

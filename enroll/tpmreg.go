@@ -143,9 +143,11 @@ func portalPost(
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+idToken)
+	req.Header.Set("Authorization", portalAuthorization(idToken))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
+	secure := *client
+	secure.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := secure.Do(req)
 	if err != nil {
 		return err
 	}

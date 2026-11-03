@@ -68,17 +68,22 @@ func cmdEnroll(args []string) error {
 // config → SSO → EAB → ACME → install → persist → report.
 func enrollFlow(ctx context.Context, m *identity.Manager, raURL, tier, chainOut string) error {
 	client := &http.Client{Timeout: enrollHTTPTimeout}
-	eab, err := loginAndMintEAB(ctx, client, raURL, tier)
+
+	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return err
 	}
-	// The ACME account key is a software key: it authenticates the protocol,
-	// not the device. A fresh key per run, persisted so that the persisted-
-	// account API can reuse it. TODO(enroll-api): reuse the stored key and
-	// account URL instead of minting a new account on every run.
-	accountKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	csr, err := m.CSR("nailed")
 	if err != nil {
-		return fmt.Errorf("generate account key: %w", err)
+		return err
+	}
+	grant, err := enroll.AuthorizeEnrollment(ctx, client, raURL, csr, accountKey)
+	if err != nil {
+		return err
+	}
+	eab, err := enroll.MintEAB(ctx, client, raURL, grant, tier)
+	if err != nil {
+		return err
 	}
 
 	out, err := runEnrollment(ctx, m, tier, eab, accountKey)
@@ -98,21 +103,6 @@ func enrollFlow(ctx context.Context, m *identity.Manager, raURL, tier, chainOut 
 		}
 	}
 	return report(out.res.DER[0])
-}
-
-// loginAndMintEAB fetches the RA portal config, runs OIDC auth-code+PKCE in
-// the browser and exchanges the ID token for a single-use EAB.
-func loginAndMintEAB(ctx context.Context, client *http.Client, raURL, tier string) (enroll.EAB, error) {
-	cfg, err := enroll.FetchPortalConfig(ctx, client, raURL)
-	if err != nil {
-		return enroll.EAB{}, err
-	}
-	fmt.Fprintf(os.Stderr, "Logging in via %s ...\n", cfg.Issuer)
-	idToken, err := enroll.Login(ctx, enroll.LoginConfig{Issuer: cfg.Issuer, ClientID: cfg.ClientID})
-	if err != nil {
-		return enroll.EAB{}, err
-	}
-	return enroll.MintEAB(ctx, client, raURL, idToken, tier)
 }
 
 // runEnrollment is the single place that calls enroll.Enroll (docs/ATTESTATION.md

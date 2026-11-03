@@ -19,9 +19,10 @@ import (
 // Handler serves the portal routes. It is the only surface that sees ID
 // tokens; ACME never does.
 type Handler struct {
-	Verifier    port.IdentityVerifier
-	Binding     *service.AccountBinding
-	ExternalURL string
+	ControlURL, GatewayID, RAID string
+	Verifier                    port.IdentityVerifier
+	Binding                     *service.AccountBinding
+	ExternalURL                 string
 	// OIDCIssuer/OIDCClientID are served at /portal/config so agents can
 	// bootstrap the login flow from the RA URL alone.
 	OIDCIssuer   string
@@ -38,9 +39,11 @@ type Handler struct {
 func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /portal/config", h.config)
 	mux.HandleFunc("POST /portal/eab", h.mintEAB)
-	mux.HandleFunc("GET /portal/certificates", h.listCertificates)
-	mux.HandleFunc("POST /portal/certificates/{serial}/revoke", h.revokeCertificate)
-	mux.HandleFunc("POST /portal/devices/{id}/revoke", h.revokeDevice)
+	if h.ControlURL == "" {
+		mux.HandleFunc("GET /portal/certificates", h.listCertificates)
+		mux.HandleFunc("POST /portal/certificates/{serial}/revoke", h.revokeCertificate)
+		mux.HandleFunc("POST /portal/devices/{id}/revoke", h.revokeDevice)
+	}
 	mux.HandleFunc("POST /portal/devices/tpm/register", h.registerTPM)
 	mux.HandleFunc("POST /portal/devices/tpm/register/{id}/activate", h.activateTPM)
 }
@@ -48,6 +51,10 @@ func (h *Handler) Register(mux *http.ServeMux) {
 // config tells agents where to log in. Public by design — it carries only
 // what any relying-party client of the IdP already knows.
 func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
+	if h.ControlURL != "" {
+		writeJSON(w, r, map[string]string{"control_url": h.ControlURL, "gateway_id": h.GatewayID, "ra_id": h.RAID})
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(map[string]string{
 		"issuer":    h.OIDCIssuer,
@@ -60,7 +67,7 @@ func (h *Handler) config(w http.ResponseWriter, r *http.Request) {
 // mintEAB exchanges a Bearer ID token for an EAB credential (PLAN.md §8
 // step 2). The HMAC key crosses the wire exactly once, here.
 func (h *Handler) mintEAB(w http.ResponseWriter, r *http.Request) {
-	rawToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	rawToken, ok := strings.CutPrefix(r.Header.Get("Authorization"), h.tokenPrefix())
 	if !ok || rawToken == "" {
 		httpError(w, http.StatusUnauthorized, "missing bearer token")
 		return
@@ -116,4 +123,11 @@ func httpError(w http.ResponseWriter, status int, msg string) {
 	if err := json.NewEncoder(w).Encode(map[string]string{"error": msg}); err != nil {
 		slog.Error("portal: write error response", "status", status, "err", err)
 	}
+}
+
+func (h *Handler) tokenPrefix() string {
+	if h.ControlURL != "" {
+		return "Enrollment "
+	}
+	return "Bearer "
 }

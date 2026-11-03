@@ -8,6 +8,9 @@ import (
 	"time"
 )
 
+// ErrEnrollmentDenied requires fresh interactive approval at control.
+var ErrEnrollmentDenied = errors.New("enrollment requires browser approval")
+
 // ErrAlreadyRevoked may be returned by CAGateway.Revoke when the CA already
 // holds the serial as revoked. RevocationService treats it as success and
 // still marks the index, so a partial earlier revocation converges.
@@ -17,6 +20,8 @@ var ErrAlreadyRevoked = errors.New("certificate already revoked at the CA")
 // from the verified identity + tier; the gateway adds nothing. The CA role is
 // the enforcement backstop behind the policy decision (PLAN.md §7).
 type SignRequest struct {
+	OrderID, PersonID, AccountHash, DeviceID string
+	AttestedKey                              []byte
 	// Role is the CA-side role to sign under (e.g. "tier1").
 	Role string
 	// CSR is the PEM-encoded PKCS#10 request. The CA never sees a private key.
@@ -52,4 +57,9 @@ type CAGateway interface {
 	Revoke(ctx context.Context, serial string) (time.Time, error)
 	// CRL returns the current DER-encoded CRL, ready for the CRLDP.
 	CRL(ctx context.Context) ([]byte, error)
+}
+
+// EnrollmentAuthority checks control-owned grants or bounded renewal authority.
+type EnrollmentAuthority interface {
+	AuthorizeAccount(context.Context, string, string, bool) error
 }

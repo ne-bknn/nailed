@@ -77,7 +77,7 @@ func (e *Engine) Handler(cfg HandlerConfig) (http.Handler, error) {
 			writeError(w, ErrInvalid)
 			return
 		}
-		if in.Profile != VPNClient || in.RenewalFrom != "" {
+		if (in.Profile != VPNClient && in.Profile != ManagementHuman) || in.RenewalFrom != "" {
 			writeError(w, ErrForbidden)
 			return
 		}

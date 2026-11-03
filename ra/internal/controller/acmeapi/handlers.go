@@ -168,6 +168,10 @@ func (h *Handler) newAccount(w http.ResponseWriter, r *http.Request) {
 	acc, created, err := h.Binding.BindAccount(
 		r.Context(), *req.jwk, payload.ExternalAccountBinding, h.ExternalURL+r.URL.Path)
 	if err != nil {
+		if errors.Is(err, port.ErrEnrollmentDenied) {
+			h.writeProblem(w, r, userActionRequired(err.Error()))
+			return
+		}
 		if errors.Is(err, service.ErrEABInvalid) {
 			h.writeProblem(w, r, unauthorized(err.Error()))
 			return
@@ -210,6 +214,10 @@ func (h *Handler) newOrder(w http.ResponseWriter, r *http.Request) {
 
 	order, authzs, _, err := h.ACME.NewOrder(r.Context(), *req.account, identifiers)
 	if err != nil {
+		if errors.Is(err, port.ErrEnrollmentDenied) {
+			h.writeProblem(w, r, userActionRequired(err.Error()))
+			return
+		}
 		if errors.Is(err, service.ErrBadIdentifiers) {
 			h.writeProblem(w, r, malformed(err.Error()))
 			return
@@ -295,6 +303,8 @@ func (h *Handler) finalize(w http.ResponseWriter, r *http.Request) {
 	orderID := r.PathValue("id")
 	if _, err = h.Enroll.Finalize(r.Context(), orderID, *req.account, csrDER); err != nil {
 		switch {
+		case errors.Is(err, service.ErrVPNDisabled), errors.Is(err, port.ErrEnrollmentDenied):
+			h.writeProblem(w, r, userActionRequired(err.Error()))
 		case errors.Is(err, service.ErrOrderNotReady):
 			h.writeProblem(w, r, orderNotReady("order is not ready for finalization"))
 		case errors.Is(err, service.ErrBadCSR):

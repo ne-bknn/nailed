@@ -11,6 +11,10 @@ type Renewal = shared.Renewal
 type Client = shared.Client
 
 const ManagementService = shared.ManagementService
+
+// ManagementHuman is the control-authorized human CLI profile.
+const ManagementHuman = shared.ManagementHuman
+
 const VPNClient = shared.VPNClient
 const VPNServer = shared.VPNServer
 

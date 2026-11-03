@@ -21,6 +21,7 @@ import (
 
 // Config carries composition-time settings; zero durations get defaults.
 type Config struct {
+	ControlURL, GatewayID, RAID string
 	// ExternalURL is the public base URL, no trailing slash.
 	ExternalURL string
 	// OIDCIssuer/OIDCClientID are advertised to agents at /portal/config.
@@ -43,9 +44,10 @@ type Config struct {
 
 // Deps are the outbound adapters the app runs on.
 type Deps struct {
-	Pool     *pgxpool.Pool
-	CA       port.CAGateway
-	Verifier port.IdentityVerifier
+	Authority port.EnrollmentAuthority
+	Pool      *pgxpool.Pool
+	CA        port.CAGateway
+	Verifier  port.IdentityVerifier
 	// Validator decides device-attest-01 challenges. Nil selects the strict
 	// service.Attestation over TrustStore; the stub is passed explicitly
 	// (RA_ATTESTATION=stub).
@@ -86,16 +88,18 @@ func New(cfg Config, deps Deps) *App {
 	}
 
 	binding := &service.AccountBinding{
-		EABs:     repos.EABs,
-		Accounts: repos.Accounts,
-		EABTTL:   cfg.EABTTL,
-		Now:      deps.Now,
+		Authority: deps.Authority,
+		EABs:      repos.EABs,
+		Accounts:  repos.Accounts,
+		EABTTL:    cfg.EABTTL,
+		Now:       deps.Now,
 	}
 	validator := newValidator(cfg, deps, repos)
 	// Only the stub records no attested key; finalize must not demand one
 	// then (and must always demand one otherwise).
 	_, stub := validator.(service.StubChallengeValidator)
 	enroll := &service.Enrollment{
+		Authority:          deps.Authority,
 		Orders:             repos.Orders,
 		Authzs:             repos.Authzs,
 		Challenges:         repos.Challenges,
@@ -114,6 +118,7 @@ func New(cfg Config, deps Deps) *App {
 		Now:           deps.Now,
 	}
 	acmeSvc := &service.ACME{
+		Authority:  deps.Authority,
 		Nonces:     repos.Nonces,
 		Accounts:   repos.Accounts,
 		Orders:     repos.Orders,
@@ -142,6 +147,7 @@ func New(cfg Config, deps Deps) *App {
 		ARIExplanationURL: cfg.ARIExplanationURL,
 	}).Register(mux)
 	(&portalapi.Handler{
+		ControlURL: cfg.ControlURL, GatewayID: cfg.GatewayID, RAID: cfg.RAID,
 		Verifier:     verifier,
 		Binding:      binding,
 		ExternalURL:  cfg.ExternalURL,

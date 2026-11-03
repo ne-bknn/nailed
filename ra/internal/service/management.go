@@ -23,6 +23,9 @@ type ManagementLinks struct {
 
 var deviceCN = regexp.MustCompile(`^device-[a-z0-9_-]{1,100}$`)
 
+// ErrVPNDisabled requires administrator action before certificate issuance.
+var ErrVPNDisabled = errors.New("VPN person or device is disabled; ask a VPN administrator to enable access")
+
 // CommonName requires a registered, owned, enabled device and a stable central assignment.
 func (s *ManagementLinks) CommonName(ctx context.Context, acc domain.Account, deviceID string) (string, error) {
 	if deviceID == "" {
@@ -44,7 +47,7 @@ func (s *ManagementLinks) CommonName(ctx context.Context, acc domain.Account, de
 		return "", errors.New("management returned an invalid device assignment")
 	}
 	if !m.Enabled || !m.OwnerEnabled {
-		return "", errors.New("VPN person or device is disabled")
+		return "", ErrVPNDisabled
 	}
 	if err := s.Repo.BindDevice(ctx, d, m); err != nil {
 		return "", err

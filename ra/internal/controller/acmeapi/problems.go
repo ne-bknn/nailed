@@ -44,6 +44,10 @@ func orderNotReady(detail string) *problem {
 	return &problem{Type: acmeErrorPrefix + "orderNotReady", Detail: detail, status: http.StatusForbidden}
 }
 
+func userActionRequired(detail string) *problem {
+	return &problem{Type: acmeErrorPrefix + "userActionRequired", Detail: detail, status: http.StatusForbidden}
+}
+
 func badCSR(detail string) *problem {
 	return &problem{Type: acmeErrorPrefix + "badCSR", Detail: detail, status: http.StatusBadRequest}
 }

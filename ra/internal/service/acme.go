@@ -15,6 +15,7 @@ import (
 // ACME orchestrates the RFC 8555 order lifecycle (PLAN.md §4). Thin protocol
 // state handling; authorization decisions live in Enrollment/AccountBinding.
 type ACME struct {
+	Authority  port.EnrollmentAuthority
 	Nonces     port.NonceRepo
 	Accounts   port.AccountRepo
 	Orders     port.OrderRepo
@@ -57,6 +58,11 @@ func (s *ACME) Account(ctx context.Context, id string) (domain.Account, error) {
 func (s *ACME) NewOrder(
 	ctx context.Context, acc domain.Account, identifiers []domain.Identifier,
 ) (domain.Order, []domain.Authorization, []domain.Challenge, error) {
+	if s.Authority != nil {
+		if err := s.Authority.AuthorizeAccount(ctx, acc.Subject, acc.Thumbprint, true); err != nil {
+			return domain.Order{}, nil, nil, err
+		}
+	}
 	if !acc.Active() {
 		return domain.Order{}, nil, nil, errors.New("account is not active")
 	}

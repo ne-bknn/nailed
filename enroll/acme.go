@@ -27,6 +27,10 @@ type Attester interface {
 // never appears here: the account key is a software signer, the hardware key
 // only signs the CSR via NewCSR and the attestation via Attester.
 type Input struct {
+	// HTTPClient handles all ACME requests; nil uses a 30-second request timeout.
+	HTTPClient *http.Client
+	// Progress receives stage and retry messages, without credentials or payloads.
+	Progress func(string)
 	// Directory is the tier's ACME directory URL.
 	Directory string
 	// EAB is the single-use external-account-binding credential for a first
@@ -70,10 +74,22 @@ func Enroll(ctx context.Context, in Input) (*Result, error) {
 	if err := validateInput(&in); err != nil {
 		return nil, err
 	}
-	cl := &acme.Client{Key: in.AccountKey, DirectoryURL: in.Directory}
+	client := in.HTTPClient
+	if client == nil {
+		client = &http.Client{Timeout: defaultHTTPTimeout}
+	}
+	progress := in.Progress
+	if progress == nil {
+		progress = func(string) {}
+	}
+	cl := &acme.Client{
+		Key: in.AccountKey, DirectoryURL: in.Directory, HTTPClient: client,
+		RetryBackoff: enrollmentBackoff(progress), //nolint:bodyclose // ACME owns and closes the response; this callback only inspects it.
+	}
 
 	accountURL := in.AccountURL
 	if accountURL == "" {
+		progress("Registering ACME account")
 		acct, err := registerAccount(ctx, cl, *in.EAB)
 		if err != nil {
 			return nil, err
@@ -83,11 +99,13 @@ func Enroll(ctx context.Context, in Input) (*Result, error) {
 		cl.KID = acme.KeyID(accountURL)
 	}
 
+	progress("Discovering ACME directory")
 	dir, err := cl.Discover(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("enroll: directory: %w", err)
 	}
 
+	progress("Creating ACME order")
 	order, err := cl.AuthorizeOrder(ctx, []acme.AuthzID{
 		{Type: "hardware-module", Value: in.HardwareModule.String()},
 	})
@@ -96,11 +114,12 @@ func Enroll(ctx context.Context, in Input) (*Result, error) {
 	}
 
 	responder := &challengeResponder{
-		client:     http.DefaultClient,
+		client:     client,
 		key:        in.AccountKey,
 		accountURL: accountURL,
 		nonceURL:   dir.NonceURL,
 		attester:   in.Attester,
+		progress:   progress,
 	}
 	for _, authzURL := range order.AuthzURLs {
 		if err = satisfyAuthorization(ctx, cl, responder, authzURL); err != nil {
@@ -108,7 +127,7 @@ func Enroll(ctx context.Context, in Input) (*Result, error) {
 		}
 	}
 
-	res, err := finalizeOrder(ctx, cl, order, in.NewCSR)
+	res, err := finalizeOrder(ctx, cl, order, in.NewCSR, progress)
 	if err != nil {
 		return nil, err
 	}
@@ -157,7 +176,8 @@ func IsAccountRejected(err error) bool {
 		return false
 	}
 	typ := strings.ToLower(ae.ProblemType)
-	return strings.HasSuffix(typ, ":accountdoesnotexist") || strings.HasSuffix(typ, ":unauthorized")
+	return strings.HasSuffix(typ, ":accountdoesnotexist") || strings.HasSuffix(typ, ":unauthorized") ||
+		strings.HasSuffix(typ, ":useractionrequired")
 }
 
 // registerAccount creates the ACME account bound to the minted EAB
@@ -177,6 +197,7 @@ func registerAccount(ctx context.Context, cl *acme.Client, eab EAB) (*acme.Accou
 func satisfyAuthorization(
 	ctx context.Context, cl *acme.Client, responder *challengeResponder, authzURL string,
 ) error {
+	responder.progress("Fetching device authorization")
 	authz, err := cl.GetAuthorization(ctx, authzURL)
 	if err != nil {
 		return fmt.Errorf("enroll: get authorization: %w", err)
@@ -191,6 +212,7 @@ func satisfyAuthorization(
 	if err := responder.respond(ctx, chal); err != nil {
 		return err
 	}
+	responder.progress("Waiting for device authorization")
 	if _, err := cl.WaitAuthorization(ctx, authz.URI); err != nil {
 		return fmt.Errorf("enroll: authorization failed: %w", err)
 	}
@@ -213,6 +235,7 @@ type challengeResponder struct {
 	accountURL string
 	nonceURL   string
 	attester   Attester
+	progress   func(string)
 }
 
 // respond computes the key authorization (RFC 8555 §8.1), asks the Attester
@@ -223,6 +246,7 @@ func (r *challengeResponder) respond(ctx context.Context, chal *acme.Challenge) 
 	}
 	payload := []byte("{}")
 	if r.attester != nil {
+		r.progress("Attesting device key")
 		thumb, err := acme.JWKThumbprint(r.key.Public())
 		if err != nil {
 			return fmt.Errorf("enroll: account key thumbprint: %w", err)
@@ -235,6 +259,7 @@ func (r *challengeResponder) respond(ctx context.Context, chal *acme.Challenge) 
 		// always encodes (errchkjson).
 		payload, _ = json.Marshal(resp)
 	}
+	r.progress("Submitting device attestation")
 	if err := postChallenge(ctx, r.client, r.key, r.accountURL, r.nonceURL, chal.URI, payload); err != nil {
 		return fmt.Errorf("enroll: respond to challenge: %w", err)
 	}
@@ -244,12 +269,14 @@ func (r *challengeResponder) respond(ctx context.Context, chal *acme.Challenge) 
 // finalizeOrder submits the hardware-signed CSR and downloads the issued
 // chain.
 func finalizeOrder(
-	ctx context.Context, cl *acme.Client, order *acme.Order, newCSR func() ([]byte, error),
+	ctx context.Context, cl *acme.Client, order *acme.Order, newCSR func() ([]byte, error), progress func(string),
 ) (*Result, error) {
+	progress("Signing certificate request")
 	csr, err := newCSR()
 	if err != nil {
 		return nil, fmt.Errorf("enroll: build csr: %w", err)
 	}
+	progress("Finalizing ACME order and downloading certificate")
 	ders, _, err := cl.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
 	if err != nil {
 		return nil, fmt.Errorf("enroll: finalize: %w", err)

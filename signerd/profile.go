@@ -16,9 +16,11 @@ import (
 	"gitcode.cdek.tech/security/network/openvpn/svcservice/pki"
 )
 
-var identifier = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
-var fingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
-var dnsLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	identifier  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+	fingerprint = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	dnsLabel    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+)
 
 // Limits bounds leaf lifetimes. Zero values select conservative defaults.
 type Limits struct {
@@ -51,7 +53,7 @@ func (e *Engine) normalize(r Request) (Request, string, error) {
 	if _, err := pki.CSR(r.CSR); err != nil {
 		return r, "", fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	max := e.limits.Service
+	lifetimeLimit := e.limits.Service
 	issuer := "management"
 	switch r.Profile {
 	case ManagementService:
@@ -59,15 +61,22 @@ func (e *Engine) normalize(r Request) (Request, string, error) {
 		if err != nil || i.Installation != e.installation || r.CommonName != "" {
 			return r, "", ErrInvalid
 		}
+	case ManagementHuman:
+		i, err := mtls.ParseHumanIdentity(r.Identity)
+		if err != nil || i.Installation != e.installation || r.CommonName != "" ||
+			len(r.DNSNames)+len(r.IPAddresses) > 0 || r.RenewalFrom != "" {
+			return r, "", ErrInvalid
+		}
+		lifetimeLimit = 8 * time.Hour
 	case VPNClient:
 		issuer = "vpn"
-		max = e.limits.VPNClient
+		lifetimeLimit = e.limits.VPNClient
 		if !identifier.MatchString(r.CommonName) || r.Identity != "" || len(r.DNSNames) > 0 || len(r.IPAddresses) > 0 || r.RenewalFrom != "" {
 			return r, "", ErrInvalid
 		}
 	case VPNServer:
 		issuer = "vpn"
-		max = e.limits.VPNServer
+		lifetimeLimit = e.limits.VPNServer
 		if !identifier.MatchString(r.CommonName) || r.Identity != "" || r.RenewalFrom != "" {
 			return r, "", ErrInvalid
 		}
@@ -75,9 +84,9 @@ func (e *Engine) normalize(r Request) (Request, string, error) {
 		return r, "", ErrInvalid
 	}
 	if r.LifetimeSeconds == 0 {
-		r.LifetimeSeconds = int64(max / time.Second)
+		r.LifetimeSeconds = int64(lifetimeLimit / time.Second)
 	}
-	if r.LifetimeSeconds < 60 || r.LifetimeSeconds > int64(max/time.Second) {
+	if r.LifetimeSeconds < 60 || r.LifetimeSeconds > int64(lifetimeLimit/time.Second) {
 		return r, "", ErrInvalid
 	}
 	if len(r.DNSNames)+len(r.IPAddresses) > 16 {
@@ -117,7 +126,7 @@ func template(r Request, serial *big.Int, before, after time.Time) (*x509.Certif
 		t.IPAddresses = append(t.IPAddresses, net.ParseIP(ip))
 	}
 	switch r.Profile {
-	case ManagementService:
+	case ManagementService, ManagementHuman:
 		u, err := url.Parse(r.Identity)
 		if err != nil {
 			return nil, err
