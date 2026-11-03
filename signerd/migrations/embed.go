@@ -5,5 +5,6 @@ package migrations
 import "embed"
 
 // FS is consumed by the signer migration runner implemented with its service.
+//
 //go:embed *.sql
 var FS embed.FS

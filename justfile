@@ -8,8 +8,8 @@ set positional-arguments
 
 go            := env("GO", "go")
 golangci_lint := env("GOLANGCI_LINT", `command -v golangci-lint 2>/dev/null || echo "$HOME/go/bin/golangci-lint"`)
-modules       := "enroll ra linux windows"
-test_modules  := "enroll ra linux windows"
+modules       := "enroll ra signerd linux windows"
+test_modules  := "enroll ra signerd linux windows"
 
 # Per-module environment: windows is cross-compiled, linux needs cgo for the
 # simulator-backed tests and the c-archive bridge.

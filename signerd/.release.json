@@ -1,0 +1,10 @@
+{
+  "name": "signerd",
+  "module": ".",
+  "description": "PostgreSQL-backed VPN and management certificate signer.",
+  "unit": "contrib/signerd.service",
+  "config": "contrib/config.example.json",
+  "scripts": "contrib/deb",
+  "project": "nailed",
+  "formats": ["deb", "rpm"]
+}

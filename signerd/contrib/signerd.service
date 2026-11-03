@@ -1,0 +1,32 @@
+[Unit]
+Description=VPN and management certificate signer
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=signerd
+Group=signerd
+StateDirectory=signerd
+StateDirectoryMode=0700
+EnvironmentFile=/etc/signerd/database.env
+ExecStart=/usr/bin/signerd run
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

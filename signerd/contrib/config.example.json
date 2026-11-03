@@ -1,0 +1,12 @@
+{
+  "directory": "/var/lib/signerd/pki",
+  "listen": "127.0.0.1:9444",
+  "operator_listen": "127.0.0.1:9098",
+  "public_url": "https://localhost:9444",
+  "database_env": "VPN_SIGNER_DSN",
+  "control_identities": ["spiffe://vpn/service/control/primary"],
+  "service_lifetime_seconds": 604800,
+  "vpn_client_lifetime_seconds": 86400,
+  "vpn_server_lifetime_seconds": 2592000,
+  "crl_lifetime_seconds": 86400
+}
