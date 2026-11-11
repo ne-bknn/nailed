@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -48,7 +49,15 @@ type config struct {
 	AppleAppID      string `json:"apple_app_id"`
 }
 
+var version = "dev"
+var commit = "unknown"
+var buildTime = "unknown"
+
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "version" {
+		fmt.Printf("vpn-ra %s commit=%s built=%s\n", version, commit, buildTime)
+		return
+	}
 	path := flag.String("config", "/etc/vpn/ra.json", "target RA configuration")
 	flag.Parse()
 	if e := run(*path); e != nil {

@@ -1,18 +1,14 @@
 {
-  "name": "nailed-ra",
+  "name": "vpn-ra",
   "module": "ra",
   "description": "ACME registration authority for device-attested certificates.",
-  "unit": "ra/contrib/nailed-ra.service",
-  "config": "ra/contrib/config.example.yaml",
-  "scripts": "ra/contrib/deb",
-  "contents": [
-    {
-      "dst": "/etc/nailed-ra/tpm-roots",
-      "type": "dir",
-      "file_info": {
-        "mode": 493
-      }
-    }
+  "unit": "ra/contrib/target/vpn-ra.service",
+  "config": "ra/contrib/target/config.json",
+  "scripts": "ra/contrib/target/deb",
+  "project": "nailed",
+  "formats": [
+    "deb",
+    "rpm"
   ],
-  "project": "nailed"
+  "exec_start": "ExecStart=/usr/bin/vpn-ra --config /etc/vpn-ra/config.yaml"
 }

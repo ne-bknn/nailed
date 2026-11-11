@@ -2,8 +2,8 @@
 
 Step 2 implements a runnable signer, its PostgreSQL ledger, one-host bootstrap,
 restricted service renewal, and shared management-domain mTLS. It does not switch
-the running MVP. RA enrollment authorization, human login, gateway runtimes, and
-replacement Ansible deployment remain later migration steps.
+the running MVP automatically. The completed target runtimes and Ansible installation
+are described in the [deployment guide](../../deploy/README.md).
 
 ## Trust and ownership
 

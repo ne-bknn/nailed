@@ -122,7 +122,7 @@ replace github.com/ne-bknn/nailed/enroll => ../enroll
 replace github.com/ne-bknn/nailed/linux => ../linux
 
 require (
-	gitcode.cdek.tech/security/network/openvpn/management-server v0.0.0
+	gitcode.cdek.tech/security/network/openvpn/management-server v0.1.3
 	gitcode.cdek.tech/security/network/openvpn/svcconf v0.1.2
 	github.com/descope/virtualwebauthn v1.0.5
 	github.com/go-playground/validator/v10 v10.30.3
@@ -134,8 +134,8 @@ require (
 	golang.org/x/sync v0.22.0
 )
 
-// Local sibling development; CI resolves tagged modules through the private
-// proxy; drop this line then, the require above is already the real one.
+// Local sibling development; CI resolves the pinned tags through GitLab
+// archives with a temporary modfile. Intra-repository replacements stay local.
 replace gitcode.cdek.tech/security/network/openvpn/svcconf => ../../svcconf
 
 replace gitcode.cdek.tech/security/network/openvpn/svcservice => ../../svcservice

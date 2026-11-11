@@ -1,0 +1,18 @@
+{
+  "listen": ":443",
+  "external_url": "https://ra.example",
+  "certificate": "/etc/vpn/public/ra.pem",
+  "key": "/etc/vpn/public/ra-key.pem",
+  "dsn_file": "/etc/vpn/ra-dsn",
+  "control_url": "https://control.example:8443",
+  "control_identity": "spiffe://example/service/control/primary",
+  "portal_url": "https://vpn.example",
+  "gateway_id": "gateway-a",
+  "trust_dir": "/var/lib/vpn-ra/trust",
+  "service_dir": "/var/lib/vpn-ra/identity",
+  "signer_url": "https://signer.example:8443",
+  "signer_identity": "spiffe://example/service/signer/primary",
+  "vpn_crl_path": "/var/lib/vpn-ra/vpn.crl",
+  "tpm_roots": "/etc/vpn/attestation/tpm",
+  "ak_roots": "/etc/vpn/attestation/ak"
+}
