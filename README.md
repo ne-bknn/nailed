@@ -11,6 +11,12 @@ TL;DR: The main goal of this project is to make it possible to run OpenVPN with 
 
 You can run OpenVPN on Linux with unextractable key material on TPM using [tpm-pkcs11](https://github.com/tpm2-software/tpm2-pkcs11) or [tpm2-openssl provider](https://github.com/tpm2-software/tpm2-openssl). You can run OpenVPN on Windows with key material on TPM by just using appropriate [Crypto Provider](https://en.wikipedia.org/wiki/Cryptographic_Service_Provider). What about modern Macs, those with Secure Enclave chips? Secure Enclave does not have standard interfaces (well, it [does](https://gist.github.com/arianvp/5f59f1783e3eaf1a2d4cd8e952bb4acf), but it does not solve my problem). You cannot run OpenVPN with keys inside Secure Enclave. 
 
+## Optional CryptoTokenKit build
+
+The [NailedCTK development scheme](NailedToken/README.md) lets compatible
+macOS clients request a signature using Touch ID. It is a separate build
+for application-password identities. The release installer still uses PKCS#11.
+
 ## How to use
 
 You can find built, signed and notarized binaries in `Releases` of this repo (or you can build everything yourself).
