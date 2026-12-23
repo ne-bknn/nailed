@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>NSExtension</key><dict>
+<key>NSExtensionPointIdentifier</key><string>com.apple.ctk-tokens</string>
+<key>NSExtensionAttributes</key><dict>
+<key>com.apple.ctk.class-id</key><string>com.ne-bknn.nailed.CTK.Token</string>
+<key>com.apple.ctk.driver-class</key><string>NailedTokenDriver</string>
+<key>com.apple.ctk.token-type</key><string>persistent</string>
+</dict></dict></dict></plist>
